@@ -74,7 +74,7 @@ inline void prefetch_write(T* p, std::size_t n) noexcept { platform::prefetch_wr
 template <typename T>
 inline std::size_t grow_capacity(std::size_t current, std::size_t needed) noexcept {
     const std::size_t min_elems = sizeof(T) >= kMinAllocationBytes ? 1 : kMinAllocationBytes / sizeof(T);
-    std::size_t grown = current + current / 2;
+    std::size_t grown = current * sizeof(T) < kGrowDoublingBytes ? current * 2 : current + current / 2;
     if (grown < current) grown = needed;
     if (grown < needed) grown = needed;
     if (grown < min_elems) grown = min_elems;

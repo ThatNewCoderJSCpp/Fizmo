@@ -18,8 +18,16 @@ protected:
     template <typename U>
     using enable_convertible = typename std::enable_if<are_compatible_types<T, U> && !std::is_same<typename std::decay<U>::type, T>::value>::type;
 
-    void ensure_room(std::size_t extra) {
-        if (extra > this->m_capacity - this->m_size) this->fz_reserve_total(this->m_size + extra);
+    FIZMO_ARRAY_INLINE void ensure_room(std::size_t extra) {
+        if (FIZMO_ARRAY_UNLIKELY(extra > this->m_capacity - this->m_size)) this->fz_grow_to(this->m_size + extra);
+    }
+
+    template <typename... Args>
+    FIZMO_ARRAY_COLD T& emplace_back_grow(Args&&... args) {
+        T tmp(static_cast<Args&&>(args)...);
+        this->fz_grow_to(this->m_size + 1);
+        construct_element(this->m_data + this->m_size, static_cast<T&&>(tmp));
+        return this->m_data[this->m_size++];
     }
 
     template <typename Fill>
@@ -85,14 +93,9 @@ protected:
 
 public:
     template <typename... Args>
-    T& emplace_back(Args&&... args) {
-        if (this->m_size == this->m_capacity) {
-            T tmp(static_cast<Args&&>(args)...);
-            this->fz_reserve_total(this->m_size + 1);
-            construct_element(this->m_data + this->m_size, static_cast<T&&>(tmp));
-        } else {
-            construct_element(this->m_data + this->m_size, static_cast<Args&&>(args)...);
-        }
+    FIZMO_ARRAY_INLINE T& emplace_back(Args&&... args) {
+        if (FIZMO_ARRAY_UNLIKELY(this->m_size == this->m_capacity)) return emplace_back_grow(static_cast<Args&&>(args)...);
+        construct_element(this->m_data + this->m_size, static_cast<Args&&>(args)...);
         return this->m_data[this->m_size++];
     }
 

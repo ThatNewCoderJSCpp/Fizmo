@@ -41,7 +41,7 @@ protected:
         m_capacity = N;
     }
 
-    void fz_realloc(std::size_t want) {
+    FIZMO_ARRAY_NOINLINE void fz_realloc(std::size_t want) {
         if (want < m_size) want = m_size;
         if (want <= N) {
             if (fz_is_inline()) return;
@@ -77,8 +77,9 @@ protected:
         m_capacity = b.capacity;
     }
 
-    void fz_reserve_total(std::size_t need) { if (need > m_capacity) fz_realloc(memory::grow_capacity<T>(m_capacity, need)); }
-    void fz_reserve_exact(std::size_t need) { if (need > m_capacity) fz_realloc(need); }
+    FIZMO_ARRAY_COLD void fz_grow_to(std::size_t need) { fz_realloc(memory::grow_capacity<T>(m_capacity, need)); }
+    FIZMO_ARRAY_INLINE void fz_reserve_total(std::size_t need) { if (FIZMO_ARRAY_UNLIKELY(need > m_capacity)) fz_grow_to(need); }
+    FIZMO_ARRAY_INLINE void fz_reserve_exact(std::size_t need) { if (need > m_capacity) fz_realloc(need); }
 
     bool fz_shrink() {
         if (fz_is_inline()) return false;

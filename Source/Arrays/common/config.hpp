@@ -18,18 +18,21 @@
 #if defined(__GNUC__) || defined(__clang__)
     #define FIZMO_ARRAY_INLINE inline __attribute__((always_inline))
     #define FIZMO_ARRAY_NOINLINE __attribute__((noinline))
+    #define FIZMO_ARRAY_COLD __attribute__((noinline, cold))
     #define FIZMO_ARRAY_LIKELY(x) __builtin_expect(!!(x), 1)
     #define FIZMO_ARRAY_UNLIKELY(x) __builtin_expect(!!(x), 0)
     #define FIZMO_ARRAY_RESTRICT __restrict__
 #elif defined(_MSC_VER)
     #define FIZMO_ARRAY_INLINE __forceinline
     #define FIZMO_ARRAY_NOINLINE __declspec(noinline)
+    #define FIZMO_ARRAY_COLD __declspec(noinline)
     #define FIZMO_ARRAY_LIKELY(x) (x)
     #define FIZMO_ARRAY_UNLIKELY(x) (x)
     #define FIZMO_ARRAY_RESTRICT __restrict
 #else
     #define FIZMO_ARRAY_INLINE inline
     #define FIZMO_ARRAY_NOINLINE
+    #define FIZMO_ARRAY_COLD
     #define FIZMO_ARRAY_LIKELY(x) (x)
     #define FIZMO_ARRAY_UNLIKELY(x) (x)
     #define FIZMO_ARRAY_RESTRICT
@@ -52,6 +55,10 @@ namespace arrays {
 
 static constexpr std::size_t kCacheLine = 64;
 static constexpr std::size_t kMinAllocationBytes = 64;
+static constexpr std::size_t kGrowDoublingBytes = 4096;
+static constexpr std::size_t kSmallVectorInlineBytes = 128;
+static constexpr std::size_t kSmallVectorMinInline = 4;
+static constexpr std::size_t kSmallVectorMaxInline = 64;
 #if defined(FIZMO_ARRAYS_WINDOWS)
 static constexpr std::size_t kLargeAllocationBytes = std::size_t(1) * 1024 * 1024;
 #else

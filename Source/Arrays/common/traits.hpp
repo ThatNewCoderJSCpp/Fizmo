@@ -3,8 +3,11 @@
 
 #include "config.hpp"
 #include <memory>
+#include <string>
+#include <tuple>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace fizmo {
 namespace collections {
@@ -37,6 +40,45 @@ struct is_trivially_relocatable : std::integral_constant<bool, std::is_trivially
 
 template <typename T>
 struct is_trivially_relocatable<collections::DynamicArray<T>> : std::true_type {};
+
+template <typename T, typename A>
+struct is_trivially_relocatable<std::vector<T, A>> : std::integral_constant<bool, std::is_empty<A>::value> {};
+
+template <typename T, typename D>
+struct is_trivially_relocatable<std::unique_ptr<T, D>> : std::integral_constant<bool, std::is_empty<D>::value || is_trivially_relocatable<D>::value> {};
+
+template <typename T>
+struct is_trivially_relocatable<std::shared_ptr<T>> : std::true_type {};
+
+template <typename T>
+struct is_trivially_relocatable<std::weak_ptr<T>> : std::true_type {};
+
+template <typename A, typename B>
+struct is_trivially_relocatable<std::pair<A, B>> : std::integral_constant<bool, is_trivially_relocatable<A>::value && is_trivially_relocatable<B>::value> {};
+
+template <typename... Ts>
+struct is_trivially_relocatable<std::tuple<Ts...>> : std::integral_constant<bool, (is_trivially_relocatable<Ts>::value && ...)> {};
+
+#if defined(_LIBCPP_VERSION)
+template <typename C, typename Tr, typename A>
+struct is_trivially_relocatable<std::basic_string<C, Tr, A>> : std::integral_constant<bool, std::is_empty<A>::value> {};
+#endif
+
+template <typename T>
+struct is_zero_initializable : std::integral_constant<bool, std::is_trivially_default_constructible<T>::value && std::is_trivially_copyable<T>::value> {};
+
+template <typename T>
+constexpr bool is_zero_initializable_v = is_zero_initializable<T>::value;
+
+template <typename T>
+struct default_inline_capacity {
+    static constexpr std::size_t by_bytes = arrays::kSmallVectorInlineBytes / (sizeof(T) ? sizeof(T) : 1);
+    static constexpr std::size_t value = by_bytes < arrays::kSmallVectorMinInline ? arrays::kSmallVectorMinInline
+                                       : by_bytes > arrays::kSmallVectorMaxInline ? arrays::kSmallVectorMaxInline : by_bytes;
+};
+
+template <typename T>
+constexpr std::size_t default_inline_capacity_v = default_inline_capacity<T>::value;
 
 template <typename C, typename U>
 struct rebind_array;

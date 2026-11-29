@@ -164,8 +164,11 @@ public:
     void shrink_to_fit() { this->fz_shrink(); }
 
     T* release() {
-        if (!this->m_data) return nullptr;
-        T* out = new T[this->m_size ? this->m_size : 1];
+        if (this->m_size == 0) {
+            this->fz_free();
+            return nullptr;
+        }
+        T* out = new T[this->m_size];
         arrays::detail::move_assign_n(out, this->m_data, this->m_size);
         this->fz_free();
         return out;

@@ -32,7 +32,7 @@ using SmallVectorBase =
 
 namespace collections {
 
-template <typename T, std::size_t N = 8>
+template <typename T, std::size_t N = default_inline_capacity<T>::value>
 class SmallVector : public arrays::detail::SmallVectorBase<T, N> {
     static_assert(N > 0, "SmallVector inline capacity must be >= 1");
     using Base = arrays::detail::SmallVectorBase<T, N>;
@@ -181,7 +181,11 @@ public:
     bool shrink_to_fit() { return this->fz_shrink(); }
 
     T* release() {
-        T* out = new T[this->m_size ? this->m_size : 1];
+        if (this->m_size == 0) {
+            this->fz_free();
+            return nullptr;
+        }
+        T* out = new T[this->m_size];
         arrays::detail::move_assign_n(out, this->m_data, this->m_size);
         this->fz_free();
         return out;

@@ -14,7 +14,7 @@ struct ElementTraits {
     static constexpr bool trivial_copy = std::is_trivially_copyable<T>::value;
     static constexpr bool trivial_dtor = std::is_trivially_destructible<T>::value;
     static constexpr bool relocatable = is_trivially_relocatable<T>::value;
-    static constexpr bool zero_init = std::is_trivially_default_constructible<T>::value && std::is_trivially_copyable<T>::value;
+    static constexpr bool zero_init = is_zero_initializable<T>::value;
     static constexpr bool bitwise_equal = std::is_integral<T>::value || std::is_enum<T>::value || std::is_pointer<T>::value;
     static constexpr bool nothrow_move = std::is_nothrow_move_constructible<T>::value || !std::is_copy_constructible<T>::value;
 };
@@ -61,18 +61,39 @@ inline void construct_default_n(T* p, std::size_t n) {
 }
 
 template <typename T>
-inline void construct_fill_n(T* p, std::size_t n, const T& value) {
-    if (n == 0) return;
-    if (ElementTraits<T>::trivial_copy && sizeof(T) == 1) {
+inline bool all_zero_bytes(const T& value) noexcept {
+    const unsigned char* b = reinterpret_cast<const unsigned char*>(&value);
+    unsigned char acc = 0;
+    for (std::size_t i = 0; i < sizeof(T); ++i) acc |= b[i];
+    return acc == 0;
+}
+
+template <typename T>
+inline void fill_bytes_n(T* p, std::size_t n, const T& value) noexcept {
+    if (sizeof(T) == 1) {
         unsigned char b;
         std::memcpy(&b, &value, 1);
         std::memset(static_cast<void*>(p), b, n);
         return;
     }
-    if (ElementTraits<T>::trivial_copy) {
+    if (all_zero_bytes(value)) { std::memset(static_cast<void*>(p), 0, n * sizeof(T)); return; }
+    if (n < 16) {
         for (std::size_t i = 0; i < n; ++i) std::memcpy(static_cast<void*>(p + i), &value, sizeof(T));
         return;
     }
+    std::memcpy(static_cast<void*>(p), &value, sizeof(T));
+    std::size_t done = 1;
+    while (done < n) {
+        const std::size_t c = done < n - done ? done : n - done;
+        std::memcpy(static_cast<void*>(p + done), static_cast<const void*>(p), c * sizeof(T));
+        done += c;
+    }
+}
+
+template <typename T>
+inline void construct_fill_n(T* p, std::size_t n, const T& value) {
+    if (n == 0) return;
+    if (ElementTraits<T>::trivial_copy) { fill_bytes_n(p, n, value); return; }
     ConstructGuard<T> g(p);
     for (; g.done < n; ++g.done) ::new (static_cast<void*>(p + g.done)) T(value);
     g.release();
@@ -123,12 +144,12 @@ inline void relocate_n(T* FIZMO_ARRAY_RESTRICT dst, T* FIZMO_ARRAY_RESTRICT src,
 
 template <typename T>
 inline void relocate_or_copy_n(T* dst, T* src, std::size_t n) {
-    if (ElementTraits<T>::relocatable || std::is_nothrow_move_constructible<T>::value || !std::is_copy_constructible<T>::value) {
+    if constexpr (ElementTraits<T>::relocatable || std::is_nothrow_move_constructible<T>::value || !std::is_copy_constructible<T>::value) {
         relocate_n(dst, src, n);
-        return;
+    } else {
+        construct_copy_n(dst, static_cast<const T*>(src), n);
+        destroy_n(src, n);
     }
-    construct_copy_n(dst, static_cast<const T*>(src), n);
-    destroy_n(src, n);
 }
 
 template <typename T>
@@ -176,10 +197,9 @@ inline void move_assign_n(T* dst, T* src, std::size_t n) {
 template <typename T, typename U>
 inline void fill_assign_n(T* dst, std::size_t n, const U& value) {
     if (n == 0) return;
-    if (ElementTraits<T>::trivial_copy && sizeof(T) == 1 && std::is_same<T, U>::value) {
-        unsigned char b;
-        std::memcpy(&b, &value, 1);
-        std::memset(static_cast<void*>(dst), b, n);
+    if (ElementTraits<T>::trivial_copy && std::is_same<T, U>::value) {
+        const T copy(value);
+        fill_bytes_n(dst, n, copy);
         return;
     }
     for (std::size_t i = 0; i < n; ++i) dst[i] = value;
