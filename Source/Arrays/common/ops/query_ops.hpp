@@ -240,6 +240,13 @@ public:
     template <typename Compare>
     std::size_t is_sorted_until(Compare comp) const { return algo::is_sorted_until(q_ptr(), q_len(), comp); }
 
+    std::size_t count_descents() const { return algo::count_descents(q_ptr(), q_len(), Less{}); }
+    template <typename Compare>
+    std::size_t count_descents(Compare comp) const { return algo::count_descents(q_ptr(), q_len(), comp); }
+    std::size_t count_runs() const { return algo::count_runs(q_ptr(), q_len(), Less{}); }
+    template <typename Compare>
+    std::size_t count_runs(Compare comp) const { return algo::count_runs(q_ptr(), q_len(), comp); }
+
     bool binary_search(const T& value) const { return algo::binary_search(q_ptr(), q_len(), value, Less{}); }
     template <typename Compare>
     bool binary_search(const T& value, Compare comp) const { return algo::binary_search(q_ptr(), q_len(), value, comp); }

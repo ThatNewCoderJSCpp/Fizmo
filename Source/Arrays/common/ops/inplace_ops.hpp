@@ -4,6 +4,7 @@
 #include "query_ops.hpp"
 #include "../algorithms/sort_integer.hpp"
 #include "../algorithms/sort_named.hpp"
+#include "../algorithms/sort_adaptive.hpp"
 #include "../algorithms/parallel.hpp"
 #include "../../../Random/random_std_int.hpp"
 #include <string>
@@ -43,25 +44,52 @@ public:
     using Base::for_each;
     using Base::for_each_indexed;
 
-    void sort() { algo::fast_sort(m_ptr(), m_len(), Less{}); }
+    void sort() { algo::auto_stable_sort(m_ptr(), m_len(), Less{}); }
     template <typename Compare>
-    void sort(Compare comp) { algo::fast_sort(m_ptr(), m_len(), comp); }
+    void sort(Compare comp) { algo::auto_stable_sort(m_ptr(), m_len(), comp); }
     void sort(std::size_t start, std::size_t end_idx) { sort(start, end_idx, Less{}); }
     template <typename Compare>
-    void sort(std::size_t start, std::size_t end_idx, Compare comp) { ranged(start, end_idx, [&](T* p, std::size_t n) { algo::fast_sort(p, n, comp); }); }
-    void sort_descending() { algo::fast_sort(m_ptr(), m_len(), Greater{}); }
+    void sort(std::size_t start, std::size_t end_idx, Compare comp) { ranged(start, end_idx, [&](T* p, std::size_t n) { algo::auto_stable_sort(p, n, comp); }); }
+    void sort_descending() { algo::auto_stable_sort(m_ptr(), m_len(), Greater{}); }
 
-    void stable_sort() { algo::fast_stable_sort(m_ptr(), m_len(), Less{}); }
+    void stable_sort() { algo::auto_stable_sort(m_ptr(), m_len(), Less{}); }
     template <typename Compare>
-    void stable_sort(Compare comp) { algo::fast_stable_sort(m_ptr(), m_len(), comp); }
+    void stable_sort(Compare comp) { algo::auto_stable_sort(m_ptr(), m_len(), comp); }
     void stable_sort(std::size_t start, std::size_t end_idx) { stable_sort(start, end_idx, Less{}); }
     template <typename Compare>
-    void stable_sort(std::size_t start, std::size_t end_idx, Compare comp) { ranged(start, end_idx, [&](T* p, std::size_t n) { algo::fast_stable_sort(p, n, comp); }); }
+    void stable_sort(std::size_t start, std::size_t end_idx, Compare comp) { ranged(start, end_idx, [&](T* p, std::size_t n) { algo::auto_stable_sort(p, n, comp); }); }
+
+    void sort_unstable() { algo::fast_sort(m_ptr(), m_len(), Less{}); }
+    template <typename Compare>
+    void sort_unstable(Compare comp) { algo::fast_sort(m_ptr(), m_len(), comp); }
+    void sort_unstable(std::size_t start, std::size_t end_idx) { sort_unstable(start, end_idx, Less{}); }
+    template <typename Compare>
+    void sort_unstable(std::size_t start, std::size_t end_idx, Compare comp) { ranged(start, end_idx, [&](T* p, std::size_t n) { algo::fast_sort(p, n, comp); }); }
+    void sort_unstable_descending() { algo::fast_sort(m_ptr(), m_len(), Greater{}); }
+
+    void unstable_sort() { sort_unstable(); }
+    template <typename Compare>
+    void unstable_sort(Compare comp) { sort_unstable(comp); }
+    void unstable_sort(std::size_t start, std::size_t end_idx) { sort_unstable(start, end_idx, Less{}); }
+    template <typename Compare>
+    void unstable_sort(std::size_t start, std::size_t end_idx, Compare comp) { sort_unstable(start, end_idx, comp); }
+
+    void auto_sort() { algo::auto_sort(m_ptr(), m_len(), Less{}); }
+    template <typename Compare>
+    void auto_sort(Compare comp) { algo::auto_sort(m_ptr(), m_len(), comp); }
+    void auto_sort(std::size_t start, std::size_t end_idx) { auto_sort(start, end_idx, Less{}); }
+    template <typename Compare>
+    void auto_sort(std::size_t start, std::size_t end_idx, Compare comp) { ranged(start, end_idx, [&](T* p, std::size_t n) { algo::auto_sort(p, n, comp); }); }
+    void auto_sort_descending() { algo::auto_sort(m_ptr(), m_len(), Greater{}); }
 
     template <typename Key>
-    void sort_by(Key key) { algo::fast_sort(m_ptr(), m_len(), [&](const T& a, const T& b) { return key(a) < key(b); }); }
+    void sort_by(Key key) { algo::auto_stable_sort(m_ptr(), m_len(), [&](const T& a, const T& b) { return key(a) < key(b); }); }
     template <typename Key>
-    void stable_sort_by(Key key) { algo::fast_stable_sort(m_ptr(), m_len(), [&](const T& a, const T& b) { return key(a) < key(b); }); }
+    void stable_sort_by(Key key) { algo::auto_stable_sort(m_ptr(), m_len(), [&](const T& a, const T& b) { return key(a) < key(b); }); }
+    template <typename Key>
+    void sort_unstable_by(Key key) { algo::fast_sort(m_ptr(), m_len(), [&](const T& a, const T& b) { return key(a) < key(b); }); }
+    template <typename Key>
+    void auto_sort_by(Key key) { algo::auto_sort(m_ptr(), m_len(), [&](const T& a, const T& b) { return key(a) < key(b); }); }
 
     void parallel_sort(unsigned threads = 0) { algo::parallel_sort(m_ptr(), m_len(), Less{}, threads); }
     template <typename Compare>

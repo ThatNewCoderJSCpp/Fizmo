@@ -341,6 +341,16 @@ public:
     template <typename Compare>
     BasicWhereProxy& stable_sort(Compare comp) { return gather_apply([&](container_type& tmp) { tmp.stable_sort(comp); }); }
 
+    BasicWhereProxy& sort_unstable() { return sort_unstable(arrays::Less{}); }
+
+    template <typename Compare>
+    BasicWhereProxy& sort_unstable(Compare comp) { return gather_apply([&](container_type& tmp) { tmp.sort_unstable(comp); }); }
+
+    BasicWhereProxy& auto_sort() { return auto_sort(arrays::Less{}); }
+
+    template <typename Compare>
+    BasicWhereProxy& auto_sort(Compare comp) { return gather_apply([&](container_type& tmp) { tmp.auto_sort(comp); }); }
+
     template <typename Key>
     BasicWhereProxy& sort_by(Key key) { return gather_apply([&](container_type& tmp) { tmp.sort_by(key); }); }
 

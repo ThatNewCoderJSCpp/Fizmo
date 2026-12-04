@@ -115,6 +115,12 @@ struct fixed_cache {
 
 BigFloat materialize(fixed_fn gen, fixed_cache& cache, bool neg, const BigFloatContext& ctx);
 
+bool seed(fixed_fn gen, const BigUInt& mag, std::int64_t exponent);
+
+bool seeded(fixed_fn gen, std::size_t bits, BigUInt& out);
+
+std::size_t seeded_bits(fixed_fn gen);
+
 } // namespace bfdetail
 
 #define FIZMO_BIGFLOAT_CONST(NAME)                                                    \
@@ -168,6 +174,12 @@ FIZMO_BIGFLOAT_CONST_SCALED(quarter_pi,        pi,          -2)
 FIZMO_BIGFLOAT_CONST_SCALED(two_inv_pi,        inv_pi,       1)
 FIZMO_BIGFLOAT_CONST_SCALED(inv_two_pi,        inv_pi,      -1)
 FIZMO_BIGFLOAT_CONST_SCALED(two_inv_sqrt_pi,   inv_sqrt_pi,  1)
+
+bool seed_constant(const char* name, const BigUInt& mag, std::int64_t exponent);
+
+bool seed_constant(const char* name, const BigFloat& value);
+
+std::size_t seeded_bits(const char* name);
 
 #undef FIZMO_BIGFLOAT_CONST
 #undef FIZMO_BIGFLOAT_CONST_SCALED

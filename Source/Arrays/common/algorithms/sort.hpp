@@ -304,6 +304,18 @@ inline std::size_t is_sorted_until(const T* a, std::size_t n, Cmp comp) {
     return n;
 }
 
+template <typename T, typename Cmp>
+inline std::size_t count_descents(const T* a, std::size_t n, Cmp comp) {
+    std::size_t d = 0;
+    for (std::size_t i = 1; i < n; ++i) d += comp(a[i], a[i - 1]) ? 1u : 0u;
+    return d;
+}
+
+template <typename T, typename Cmp>
+inline std::size_t count_runs(const T* a, std::size_t n, Cmp comp) {
+    return n == 0 ? 0 : count_descents(a, n, comp) + 1;
+}
+
 template <typename T, typename Pred>
 inline std::size_t partition(T* a, std::size_t n, Pred& pred) {
     std::size_t write = 0;

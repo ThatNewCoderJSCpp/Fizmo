@@ -2,6 +2,8 @@
 #include "argon2.hpp"
 #include "blake2b.hpp"
 #include "secure_memory.hpp"
+#include "bcrypt.hpp"
+#include "scrypt.hpp"
 #include "../Random/random_std_int.hpp"
 
 #include <cstring>
@@ -418,6 +420,8 @@ std::string hash_password(const std::string& password, PasswordStrength strength
 }
 
 bool verify_password(const std::string& password, const std::string& encoded) {
+    if (encoded.compare(0, 2, "$2") == 0) return bcrypt_verify(password, encoded);
+    if (encoded.compare(0, 8, "$scrypt$") == 0) return scrypt_verify(password, encoded);
     return verify_with(password, encoded, std::string());
 }
 

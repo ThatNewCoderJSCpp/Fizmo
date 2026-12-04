@@ -71,6 +71,12 @@ public:
     Derived stable_sorted() const { Derived c(cself()); c.stable_sort(); return c; }
     template <typename Compare>
     Derived stable_sorted(Compare comp) const { Derived c(cself()); c.stable_sort(comp); return c; }
+    Derived sorted_unstable() const { Derived c(cself()); c.sort_unstable(); return c; }
+    template <typename Compare>
+    Derived sorted_unstable(Compare comp) const { Derived c(cself()); c.sort_unstable(comp); return c; }
+    Derived auto_sorted() const { Derived c(cself()); c.auto_sort(); return c; }
+    template <typename Compare>
+    Derived auto_sorted(Compare comp) const { Derived c(cself()); c.auto_sort(comp); return c; }
     Derived reversed() const {
         Derived out;
         out.reserve(this->m_size);

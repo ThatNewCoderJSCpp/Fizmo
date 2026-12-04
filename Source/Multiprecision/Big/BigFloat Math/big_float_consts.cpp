@@ -1,5 +1,10 @@
 #include "fizmo_library.hpp"
 
+#include <atomic>
+#include <cstring>
+#include <mutex>
+#include <vector>
+
 namespace fizmo {
 namespace multiprecision {
 namespace constants {
@@ -186,8 +191,11 @@ BigFloat materialize(fixed_fn gen, fixed_cache& cache, bool neg, const BigFloatC
 
     for (;;) {
         if (cache.bits < work) {
-            BigUInt v = gen(work + slack);
-            v.shift_right_mutable(slack);
+            BigUInt v = BigUInt::zero();
+            if (!seeded(gen, work, v)) {
+                v = gen(work + slack);
+                v.shift_right_mutable(slack);
+            }
             if (v.is_undefined()) return BigFloat::undefined();
             if (v.is_indeterminate()) return BigFloat::indeterminate();
             cache.value = std::move(v);
@@ -208,7 +216,126 @@ BigFloat materialize(fixed_fn gen, fixed_cache& cache, bool neg, const BigFloatC
     }
 }
 
+namespace {
+
+struct seed_entry {
+    fixed_fn    gen;
+    BigUInt     value;
+    std::size_t bits;
+};
+
+std::mutex& seed_lock() {
+    static std::mutex m;
+    return m;
+}
+
+std::vector<seed_entry>& seed_table() {
+    static std::vector<seed_entry>* t = new std::vector<seed_entry>();
+    return *t;
+}
+
+std::atomic<bool>& any_seed() {
+    static std::atomic<bool> a(false);
+    return a;
+}
+
+} // namespace
+
+bool seed(fixed_fn gen, const BigUInt& mag, std::int64_t exponent) {
+    if (gen == nullptr || exponent >= 0 || mag.is_zero() || mag.is_undefined() || mag.is_indeterminate()) return false;
+    const std::size_t bits = static_cast<std::size_t>(-exponent);
+    std::lock_guard<std::mutex> guard(seed_lock());
+    for (seed_entry& s : seed_table()) {
+        if (s.gen != gen) continue;
+        if (s.bits >= bits) return true;
+        s.value = mag;
+        s.bits  = bits;
+        return true;
+    }
+    seed_table().push_back(seed_entry{ gen, mag, bits });
+    any_seed().store(true, std::memory_order_release);
+    return true;
+}
+
+bool seeded(fixed_fn gen, std::size_t bits, BigUInt& out) {
+    if (!any_seed().load(std::memory_order_acquire)) return false;
+    std::lock_guard<std::mutex> guard(seed_lock());
+    for (const seed_entry& s : seed_table()) {
+        if (s.gen != gen) continue;
+        if (s.bits < bits) return false;
+        out = s.value;
+        out.shift_right_mutable(s.bits - bits);
+        return true;
+    }
+    return false;
+}
+
+std::size_t seeded_bits(fixed_fn gen) {
+    if (!any_seed().load(std::memory_order_acquire)) return 0;
+    std::lock_guard<std::mutex> guard(seed_lock());
+    for (const seed_entry& s : seed_table()) if (s.gen == gen) return s.bits;
+    return 0;
+}
+
+namespace {
+
+struct named_gen {
+    const char* name;
+    fixed_fn    gen;
+};
+
+const named_gen named_gens[] = {
+    { "pi",          &pi_fixed },
+    { "inv_pi",      &inv_pi_fixed },
+    { "third_pi",    &third_pi_fixed },
+    { "sixth_pi",    &sixth_pi_fixed },
+    { "pi_180",      &pi_180_fixed },
+    { "inv_pi_180",  &inv_pi_180_fixed },
+    { "ln2",         &ln2_fixed },
+    { "ln10",        &ln10_fixed },
+    { "inv_ln2",     &inv_ln2_fixed },
+    { "inv_ln10",    &inv_ln10_fixed },
+    { "e",           &e_fixed },
+    { "inv_e",       &inv_e_fixed },
+    { "phi",         &phi_fixed },
+    { "inv_phi",     &inv_phi_fixed },
+    { "psi",         &inv_phi_fixed },
+    { "sqrt2",       &sqrt2_fixed },
+    { "sqrt3",       &sqrt3_fixed },
+    { "sqrt5",       &sqrt5_fixed },
+    { "inv_sqrt2",   &inv_sqrt2_fixed },
+    { "inv_sqrt3",   &inv_sqrt3_fixed },
+    { "inv_sqrt5",   &inv_sqrt5_fixed },
+    { "sqrt_pi",     &sqrt_pi_fixed },
+    { "inv_sqrt_pi", &inv_sqrt_pi_fixed },
+    { "zeta2",       &zeta2_fixed },
+    { "apery",       &apery_fixed },
+    { "catalan",     &catalan_fixed },
+};
+
+fixed_fn find_gen(const char* name) {
+    if (name == nullptr) return nullptr;
+    for (const named_gen& g : named_gens) if (std::strcmp(g.name, name) == 0) return g.gen;
+    return nullptr;
+}
+
+} // namespace
+
 } // namespace bfdetail
+
+bool seed_constant(const char* name, const BigUInt& mag, std::int64_t exponent) {
+    return bfdetail::seed(bfdetail::find_gen(name), mag, exponent);
+}
+
+bool seed_constant(const char* name, const BigFloat& value) {
+    if (!value.is_finite() || value.is_zero()) return false;
+    return seed_constant(name, value.significand(), value.exponent());
+}
+
+std::size_t seeded_bits(const char* name) {
+    return bfdetail::seeded_bits(bfdetail::find_gen(name));
+}
+
 } // namespace constants
 } // namespace multiprecision
 } // namespace fizmo

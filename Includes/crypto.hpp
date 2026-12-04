@@ -8,5 +8,7 @@
 #include "../Source/Crypto/blake2b.hpp"
 #include "../Source/Crypto/argon2.hpp"
 #include "../Source/Crypto/aead.hpp"
+#include "../Source/Crypto/bcrypt.hpp"
+#include "../Source/Crypto/scrypt.hpp"
 
 #endif // FIZMO_INCLUDES_CRYPTO_HPP
