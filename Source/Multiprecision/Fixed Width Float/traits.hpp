@@ -234,6 +234,9 @@ public:
     static constexpr int_type  min_exact_int  = -int_type(max_exact_int);           
     static constexpr int_type  min_exp        = int_type(U1) - int_type(exp_bias);
 
+    static constexpr long long max_exp10 = static_cast<long long>(static_cast<long double>(U1 << (exp_bits - 1)) * LOG10_2);
+    static constexpr long long min_exp10 = -static_cast<long long>(static_cast<long double>((U1 << (exp_bits - 1)) - 2) * LOG10_2);
+
     static constexpr unsigned int radix           = 2;
     static constexpr bool         has_infinity    = true;
     static constexpr bool         has_quiet_nan   = true;
