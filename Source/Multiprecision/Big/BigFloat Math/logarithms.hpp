@@ -35,6 +35,10 @@ inline bool is_exactly_one(const BigFloat& x) {
     return x.is_finite() && !x.signbit() && x.significand().is_one() && x.exponent() == 0;
 }
 
+constexpr std::size_t ln_newton_min_bits = 96;
+
+BigUInt ln_fx_newton(const BigUInt& G, std::size_t N, std::size_t& err_bits);
+
 fixed_approx ln_fixed(const BigFloat& x, std::size_t bits);
 BigFloat ln_finite(const BigFloat& x, const BigFloatContext& ctx);
 BigUInt log_pow5(std::uint64_t n);

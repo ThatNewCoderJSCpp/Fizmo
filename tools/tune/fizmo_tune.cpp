@@ -136,7 +136,7 @@ std::size_t crossover(const char* label, const std::vector<std::size_t>& ns, con
     return ns.back() + 1;
 }
 
-bool write_header(const std::string& path, std::size_t k, std::size_t t3, std::size_t t4, std::size_t ntt) {
+bool write_header(const std::string& path, std::size_t k, std::size_t t3, std::size_t t4, std::size_t ntt, std::size_t sk, std::size_t st3) {
     const std::string tmp = path + ".tmp";
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
@@ -146,7 +146,9 @@ bool write_header(const std::string& path, std::size_t k, std::size_t t3, std::s
           << "#define FIZMO_MUL_KARATSUBA_THRESHOLD " << k << "\n"
           << "#define FIZMO_MUL_TOOM3_THRESHOLD     " << t3 << "\n"
           << "#define FIZMO_MUL_TOOM4_THRESHOLD     " << t4 << "\n"
-          << "#define FIZMO_MUL_NTT_THRESHOLD       " << ntt << "\n\n"
+          << "#define FIZMO_MUL_NTT_THRESHOLD       " << ntt << "\n"
+          << "#define FIZMO_SQR_KARATSUBA_THRESHOLD " << sk << "\n"
+          << "#define FIZMO_SQR_TOOM3_THRESHOLD     " << st3 << "\n\n"
           << "#endif // FIZMO_MUL_TUNING_HPP\n";
         if (!f) return false;
     }
@@ -209,9 +211,26 @@ int main(int argc, char** argv) {
         [&](std::size_t n) { md::ntt_mul(r, a, n, b, n); });
     ntt = std::max<std::size_t>(ntt, t4 + 1);
 
-    std::fprintf(stderr, "fizmo-tune: karatsuba %zu, toom-3 %zu, toom-4 %zu, ntt %zu limbs\n", k, t3, t4, ntt);
+    md::mul_threshold::ntt = ntt;
+    md::mul_threshold::sqr_karatsuba = kNever;
+    md::mul_threshold::sqr_toom3     = kNever;
 
-    if (argc > 1 && !write_header(argv[1], k, t3, t4, ntt)) {
+    std::printf("square basecase vs square karatsuba\n");
+    std::size_t sk = crossover("sqr-kara", sizes(8, 200, 1.0, 2),
+        [&](std::size_t n) { md::sqr_basecase(r, a, n); },
+        [&](std::size_t n) { md::sqr_karatsuba(r, a, n, w); });
+    sk = std::max<std::size_t>(sk, 8);
+    md::mul_threshold::sqr_karatsuba = sk;
+
+    std::printf("square karatsuba vs square toom\n");
+    std::size_t st3 = crossover("sqr-toom", sizes(std::max<std::size_t>({sk + 1, t3, 24}), 1200, 1.04, 2),
+        [&](std::size_t n) { md::sqr_karatsuba(r, a, n, w); },
+        [&](std::size_t n) { if (n < md::mul_threshold::toom4) md::mul_toom3(r, a, a, n, w); else md::mul_toom4(r, a, a, n, w); });
+    st3 = std::max<std::size_t>(st3, std::max<std::size_t>(sk + 1, t3));
+
+    std::fprintf(stderr, "fizmo-tune: karatsuba %zu, toom-3 %zu, toom-4 %zu, ntt %zu, square karatsuba %zu, square toom %zu limbs\n", k, t3, t4, ntt, sk, st3);
+
+    if (argc > 1 && !write_header(argv[1], k, t3, t4, ntt, sk, st3)) {
         std::fprintf(stderr, "fizmo-tune: cannot write %s\n", argv[1]);
         return 1;
     }

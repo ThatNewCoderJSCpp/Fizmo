@@ -1,6 +1,7 @@
 #ifndef FIZMO_MULTIPRECISION_BIG_RIEMANN_ZETA_HPP
 #define FIZMO_MULTIPRECISION_BIG_RIEMANN_ZETA_HPP
 
+#include "../fixed_signed.hpp"
 #include "gamma.hpp"
 #include "htrig.hpp"
 
@@ -59,6 +60,8 @@ BigUInt zt_exp_small_neg(const BigUInt& y, std::size_t W);
 
 bool zt_split(const BigFloat& s, std::size_t W, std::int64_t& n, BigUInt& ffix);
 
+std::vector<BigFloat> zt_powers_graded(const BigFloat& s, std::uint64_t M, const BigFloatContext& wc, double rate);
+
 void zt_borwein_step(BigUInt& c, std::uint64_t n, std::uint64_t i);
 
 zt_val zt_core(const BigFloat& s, const BigFloat& om, std::size_t want);
@@ -67,8 +70,11 @@ class zt_shift {
 public:
     zt_shift(const BigFloat& s, std::size_t want);
     zt_val at(std::uint64_t k);
+    zt_val at(std::uint64_t k, std::size_t prec);
 
 private:
+    bool bern_at(std::size_t j);
+
     BigFloat              s_;
     std::size_t           want_;
     std::size_t           wb_;
@@ -78,7 +84,28 @@ private:
     std::vector<BigFloat> p_;
     std::vector<BigFloat> inv_;
     std::vector<BigFloat> bern_;
+    BigFloat              fact_;
+    std::size_t           fact_i_ = 0;
+    std::vector<BigUInt>  P_;
+    std::size_t           F_    = 0;
+    std::uint64_t         nact_ = 0;
+    std::vector<BigUInt>  zk_;
+    std::vector<SmallDivisor> zkd_;
+    std::vector<SmallDivisor> Pd_;
+    bool                  zinit_ = false;
+    BigFloat              zprev_;
+    BigFloat              i4p2_;
 };
+
+constexpr std::size_t zt_em_min_bits = 512;
+
+constexpr std::size_t zt_exp_path_min_bits = 384;
+
+zt_val zt_em(const BigFloat& s, const BigFloat& om, std::size_t want);
+
+bool zt_em_tail(const BigFloat& s, const BigFloat& om, const BigFloat& Nb, const BigFloat& NS, std::size_t w, BigFloat& out, std::uint64_t& terms);
+
+std::uint64_t zt_em_terms(std::size_t w, double sd);
 
 zt_val zt_chi_low(const BigFloat& s, const BigFloat& om, std::size_t want);
 

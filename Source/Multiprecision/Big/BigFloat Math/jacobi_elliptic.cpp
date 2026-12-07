@@ -11,7 +11,53 @@ double jc_lsum(double a, double b) {
     return a + std::log2(1.0 + std::exp2(b - a));
 }
 
+bool jc_agm(const BF& ua, const BF& m, std::size_t want, BF& phi, double& lphi) {
+    const BF           one  = BF::one();
+    const BF           omm  = csdetail::cs_xsub(one, m);
+    if (!omm.is_finite() || omm.is_zero() || omm.signbit()) return false;
+    const double       lomm = cs_l2lo(omm);
+    if (lomm < -256.0 || lomm > 64.0) return false;
+    const std::int64_t eu    = ua.get_exp_base2();
+    const std::size_t  extra = static_cast<std::size_t>(eu > 0 ? eu : 0) + static_cast<std::size_t>(lomm < 0.0 ? -lomm : 0.0);
+    std::size_t        steps = 8;
+    {
+        double q = static_cast<double>(want + extra + 64);
+        while (q > 1.0) { q /= 2.0; ++steps; }
+        steps += static_cast<std::size_t>(lomm < 0.0 ? std::log2(-lomm + 2.0) + 2.0 : 0.0);
+    }
+    const std::size_t wp = want + extra + 2 * steps + 48;
+    const BFC         wc = cs_ctx(wp);
+    BF a = one;
+    BF b = sqrt(omm, wc);
+    std::vector<BF> rat;
+    std::size_t     N = 0;
+    for (; N < 4 * steps + 64; ++N) {
+        const BF c = BF::sub(a, b, wc).scaled_pow2(-1);
+        const BF an = BF::add(a, b, wc).scaled_pow2(-1);
+        if (N > 0 && (c.is_zero() || c.get_exp_base2() < an.get_exp_base2() - static_cast<std::int64_t>(wp) + 32)) { a = an; break; }
+        const BF bn = sqrt(BF::mul(a, b, wc), wc);
+        a = an;
+        b = bn;
+        rat.push_back(BF::div(c, a, wc));
+    }
+    if (N >= 4 * steps + 64) return false;
+    BF f = BF::mul(a, ua, wc).scaled_pow2(static_cast<std::int64_t>(rat.size()));
+    for (std::size_t i = rat.size(); i-- > 0;) {
+        const BF t = arcsin(BF::mul(rat[i], sin(f, wc), wc), wc);
+        f = BF::add(f, t, wc).scaled_pow2(-1);
+    }
+    phi = f;
+    const double lf = f.is_zero() ? -static_cast<double>(wp) : cs_l2hi(f);
+    lphi = lf - static_cast<double>(wp) + 2.0 * static_cast<double>(rat.size()) + (lomm < 0.0 ? -lomm : 0.0) + 12.0;
+    return true;
+}
+
 bool jc_newton(const BF& ua, const BF& m, std::size_t want, BF& phi, double& lphi) {
+    if (jc_agm(ua, m, want, phi, lphi)) return true;
+    return jc_newton_iter(ua, m, want, phi, lphi);
+}
+
+bool jc_newton_iter(const BF& ua, const BF& m, std::size_t want, BF& phi, double& lphi) {
     using eldetail::el_kind;
     const BF           one   = BF::one();
     const bool         mpos  = !m.signbit();

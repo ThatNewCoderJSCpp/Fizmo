@@ -107,7 +107,34 @@ BF cs_series(const std::vector<BF>& Z, const unsigned* b2, unsigned a2, unsigned
     return S;
 }
 
+bool cs_rc_closed(const BF& x, const BF& y, std::size_t want, cs_val& out) {
+    if (!x.is_finite() || !y.is_finite() || x.is_zero() || y.is_zero() || x.signbit() || y.signbit()) return false;
+    const BFC wc = cs_ctx(want + 16);
+    const BF::ordering c = BF::compare(x, y);
+    if (c == BF::ordering::equal) {
+        out = cs_val{sqrt(x, wc).reciprocal(wc), 3.0};
+        return true;
+    }
+    const BF d  = (c == BF::ordering::less) ? BF::sub(y, x, wc) : BF::sub(x, y, wc);
+    const BF sd = sqrt(d, wc);
+    const BF t  = sqrt(BF::div(d, x, wc), wc);
+    BF num;
+    if (c == BF::ordering::less) {
+        num = arctan(t, wc);
+    } else if (BF::compare(t, BF::one().scaled_pow2(-1)) == BF::ordering::less) {
+        num = arctanh(t, wc);
+    } else {
+        num = ln(BF::div(BF::add(sqrt(x, wc), sd, wc), sqrt(y, wc), wc), wc);
+    }
+    out = cs_val{BF::div(num, sd, wc), 3.0};
+    return true;
+}
+
 cs_val cs_rc_raw(BF x, BF y, std::size_t want) {
+    {
+        cs_val cv;
+        if (cs_rc_closed(x, y, want, cv)) return cv;
+    }
     static const unsigned b2[2] = {1, 2};
     const BFC      wc     = cs_ctx(want);
     const unsigned M      = cs_order(want);

@@ -19,9 +19,10 @@ auto BigInt::add_signed(const BigUInt& omag, bool oneg) -> BigInt& {
         return *this;
     }
 
-    BigUInt t(omag);
-    t.sub_mutable(m_mag);
-    return assign_from(std::move(t), oneg);
+    m_mag.rsub_mutable(omag);
+    m_neg = oneg;
+    normalize();
+    return *this;
 }
 
 auto BigInt::add_mutable(const BigInt& o) -> BigInt& {

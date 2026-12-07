@@ -1,6 +1,7 @@
 #ifndef FIZMO_MULTIPRECISION_BIG_HURWITZ_LERCH_HPP
 #define FIZMO_MULTIPRECISION_BIG_HURWITZ_LERCH_HPP
 
+#include "../fixed_signed.hpp"
 #include "riemann_zeta.hpp"
 
 #include <algorithm>
@@ -46,6 +47,10 @@ inline BigUInt hz_upow(BigUInt b, std::uint64_t e) {
 }
 
 bool hz_int64(const BigFloat& s, std::int64_t& k);
+
+bool hz_binom_powers(const BigFloat& s, const BigFloat& a, std::uint64_t N, std::size_t W, const std::vector<std::size_t>& wk, std::vector<BigFloat>& out);
+
+bool hz_binom_powers(const BigFloat& s, const BigFloat& a, std::uint64_t N, std::size_t W, const std::vector<std::size_t>& wk, std::vector<BigFloat>& out, double rate);
 
 bool hz_shift_powers(const BigFloat& s, const BigFloat& a, std::uint64_t N, const BigFloatContext& wc, std::vector<BigFloat>& out);
 
@@ -111,6 +116,8 @@ BigFloat lp_term(const BigFloat& L, const BigFloat& s, const BigFloat& a, std::u
 zt_val lp_direct(const BigFloat& L, bool neg, const BigFloat& s, const BigFloat& a, std::size_t want);
 
 zt_val lp_alt(const BigFloat& L, const BigFloat& s, const BigFloat& a, std::size_t want);
+
+zt_val lp_dup(const BigFloat& L, const BigFloat& s, const BigFloat& a, std::size_t want);
 
 zt_val lp_halving(const BigFloat& L, const BigFloat& s, const BigFloat& om, const BigFloat& a, std::uint64_t k, std::size_t want);
 

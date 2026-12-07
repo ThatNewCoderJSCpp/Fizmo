@@ -10,6 +10,10 @@ namespace detail {
 
 BigUInt isqrt(const BigUInt& v);
 
+BigUInt isqrt_newton(const BigUInt& v);
+
+void sqrtrem_rec(const BigUInt& N, std::size_t k, BigUInt& s, BigUInt& r);
+
 BigFloat sqrt_finite(const BigFloat& x, const BigFloatContext& ctx);
 
 BigUInt icbrt(const BigUInt& v);

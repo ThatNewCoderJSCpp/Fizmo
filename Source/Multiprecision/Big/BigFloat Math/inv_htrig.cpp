@@ -90,8 +90,18 @@ BigFloat ih_core(ih_sel sel, const BigFloat& x, const BigFloatContext& wc, std::
         case ih_sel::asinh_v: return asinh_raw(x, wc, lost);
         case ih_sel::acosh_v: return acosh_raw(x, wc, lost);
         case ih_sel::atanh_v: return atanh_core(x, wc, lost);
-        case ih_sel::acoth_v: { BigFloat r = atanh_core(x.reciprocal(wc), wc, lost); lost += 2; return r; }
-        case ih_sel::asech_v: { BigFloat r = acosh_raw(x.reciprocal(wc), wc, lost);  lost += 2; return r; }
+        case ih_sel::acoth_v: {
+            const BigFloat d = BigFloat::sub(x.abs(), BigFloat::one(), wc);
+            BigFloat r = log1p(BigFloat::div(BigFloat::one().scaled_pow2(1), d, wc), wc).scaled_pow2(-1);
+            lost = 4;
+            return x.signbit() ? -r : r;
+        }
+        case ih_sel::asech_v: {
+            const BigFloat d = BigFloat::div(BigFloat::sub(BigFloat::one(), x, wc), x, wc).scaled_pow2(-1);
+            BigFloat r = asinh_raw(math::sqrt(d, wc), wc, lost);
+            lost += 4;
+            return r.scaled_pow2(1);
+        }
         default:              { BigFloat r = asinh_raw(x.reciprocal(wc), wc, lost);  lost += 2; return r; }
     }
 }

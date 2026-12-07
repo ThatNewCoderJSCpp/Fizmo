@@ -773,6 +773,100 @@ inline BC circular(hyp_kind k, bool recip, const BC& z, const BFC& cr, const BFC
     return BC(-v.imaginary(), v.real());
 }
 
+inline std::size_t cancel_loss(const BF& v, const BF& x, const BF& y) {
+    if (v.is_zero()) return 0;
+    std::int64_t big = top_of(v);
+    if (!x.is_zero()) big = max_i64(big, top_of(x));
+    if (!y.is_zero()) big = max_i64(big, top_of(y));
+    return positive_part(big - top_of(v));
+}
+
+inline bool expm1_at(const BF& a, const BF& b, const BFC& wc, work& r) {
+    const std::size_t loss = 4 + exp_extra(a);
+
+    if (b.is_zero()) {
+        r.re       = math::expm1(a, wc);
+        r.im       = BF::zero(b.signbit());
+        r.exact_re = a.is_zero() || r.re.is_zero();
+        r.exact_im = true;
+        r.loss_re  = loss;
+        return !r.re.is_unordered();
+    }
+
+    const BF s = math::sin(b, wc), c = math::cos(b, wc);
+    const BF h = math::sin(BF::div(b, BF(static_cast<std::int64_t>(2)), wc), wc);
+    if (!s.is_finite() || !c.is_finite() || !h.is_finite()) return false;
+    const BF E = math::exp(a, wc);
+    if (E.is_unordered()) return false;
+
+    if (E.is_infinite()) {
+        r.re = BF::infinity(c.signbit());
+        r.im = BF::infinity(s.signbit());
+        return true;
+    }
+
+    const BF E1 = math::expm1(a, wc);
+    if (E1.is_unordered()) return false;
+    const BF t1 = BF::mul(E1, c, wc);
+    const BF t2 = BF::mul(BF(static_cast<std::int64_t>(2)), BF::mul(h, h, wc), wc);
+    r.re       = BF::sub(t1, t2, wc);
+    r.im       = BF::mul(E, s, wc);
+    r.loss_re  = loss + cancel_loss(r.re, t1, t2);
+    r.loss_im  = loss;
+    r.exact_im = r.im.is_zero();
+    return true;
+}
+
+inline BC expm1_eval(const BC& z, const BFC& cr, const BFC& ci) {
+    if (z.is_undefined()) return BC::undefined();
+    if (z.is_indeterminate()) return BC::indeterminate();
+    const BF& a = z.real();
+    const BF& b = z.imaginary();
+    if (b.is_infinite()) return BC::undefined();
+
+    if (a.is_infinite()) {
+        const BC e = exp_eval(z, cr, ci);
+        if (e.is_undefined() || e.is_indeterminate()) return e;
+        return BC(BF::sub(e.real(), BF::one(), cr), e.imaginary());
+    }
+
+    if (a.is_zero() && b.is_zero()) return z;
+    auto f = [&](std::size_t w, work& r) { return expm1_at(a, b, work_ctx(w), r); };
+    return ziv(f, no_probe{}, cr, ci, 32);
+}
+
+inline bool log1p_at(const BF& v, const BF& b, const BF& u, const BF& m, const BFC& wc, work& r) {
+    const BF half_test = BF::mul(u.abs(), BF(static_cast<std::int64_t>(2)), wc);
+    const BF l = (half_test < BF::one()) ? math::log1p(u, wc) : math::ln(m, wc);
+    if (l.is_unordered()) return false;
+    r.re       = BF::div(l, BF(static_cast<std::int64_t>(2)), wc);
+    r.im       = BC(v, b).argument(0, wc);
+    r.exact_re = r.re.is_zero();
+    r.exact_im = r.im.is_zero();
+    r.loss_re  = 3;
+    r.loss_im  = 3;
+    return r.im.is_finite();
+}
+
+inline BC log1p_eval(const BC& z, const BFC& cr, const BFC& ci) {
+    if (z.is_undefined()) return BC::undefined();
+    if (z.is_indeterminate()) return BC::indeterminate();
+    if (z.is_infinite()) return ln_impl(z, 0, log_base::e, BCC(cr.precision, ci.precision));
+    const BF& a = z.real();
+    const BF& b = z.imaginary();
+    if (a.is_zero() && b.is_zero()) return z;
+
+    const bcd::dyadic da = bcd::dy_of(a);
+    const BF v = bcd::dy_exact(dy_add(bcd::dy_of(BF::one()), da));
+    if (v.is_zero() && b.is_zero()) return BC::undefined();
+    const BF u = bcd::dy_exact(dy_add(bcd::dy_twice(da), dy_add(bcd::dy_square(a), bcd::dy_square(b))));
+    const BF m = bcd::dy_exact(dy_add(bcd::dy_square(v), bcd::dy_square(b)));
+    if (!v.is_finite() || !u.is_finite() || !m.is_finite()) return BC::undefined();
+
+    auto f = [&](std::size_t w, work& r) { return log1p_at(v, b, u, m, work_ctx(w), r); };
+    return ziv(f, no_probe{}, cr, ci, 32);
+}
+
 } // namespace cxdetail
 
 #define FIZMO_CX_CURRENT(NAME)                                                                   \
@@ -810,6 +904,14 @@ FIZMO_CX_LOG(log2,  two)
 FIZMO_CX_LOG(log10, ten)
 
 #undef FIZMO_CX_LOG
+
+template <typename C, bcdetail_fn::if_complex<C> = 0>
+inline BigComplex expm1(const C& z, const BigComplexContext& ctx) { return cxdetail::expm1_eval(z, ctx.real(), ctx.imaginary()); }
+FIZMO_CX_CURRENT(expm1)
+
+template <typename C, bcdetail_fn::if_complex<C> = 0>
+inline BigComplex log1p(const C& z, const BigComplexContext& ctx) { return cxdetail::log1p_eval(z, ctx.real(), ctx.imaginary()); }
+FIZMO_CX_CURRENT(log1p)
 
 template <typename C, bcdetail_fn::if_complex<C> = 0>
 inline BigComplex nth_root(const C& z, const BigInt& n, std::int64_t branch, const BigComplexContext& ctx) {

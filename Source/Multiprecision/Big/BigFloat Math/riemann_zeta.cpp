@@ -67,8 +67,108 @@ std::vector<BigFloat> zt_powers_exp(const BigFloat& s, std::uint64_t M, const Bi
     return pw;
 }
 
+namespace {
+
+void zt_raw_divsmall(std::uint64_t* x, std::size_t len, std::uint64_t d) {
+    const unsigned      sh = static_cast<unsigned>(__builtin_clzll(d));
+    const std::uint64_t dn = d << sh;
+    const std::uint64_t di = static_cast<std::uint64_t>(~static_cast<unsigned __int128>(0) / dn);
+    std::uint64_t rr = 0;
+    for (std::size_t t = len; t-- > 0;) {
+        const std::uint64_t v  = x[t];
+        const std::uint64_t nh = sh ? (rr | (v >> (64 - sh))) : rr;
+        const std::uint64_t nl = v << sh;
+        unsigned __int128 qq = static_cast<unsigned __int128>(di) * nh;
+        qq += (static_cast<unsigned __int128>(nh + 1) << 64) | nl;
+        std::uint64_t       q1 = static_cast<std::uint64_t>(qq >> 64);
+        const std::uint64_t q0 = static_cast<std::uint64_t>(qq);
+        std::uint64_t rem = nl - q1 * dn;
+        { const std::uint64_t mk = static_cast<std::uint64_t>(0) - static_cast<std::uint64_t>(rem > q0); q1 += mk; rem += dn & mk; }
+        if (__builtin_expect(rem >= dn, 0)) { ++q1; rem -= dn; }
+        x[t] = q1;
+        rr   = rem;
+    }
+}
+
+BigUInt zt_one_minus_pow_raw(std::uint64_t m, unsigned q, std::uint64_t D, std::size_t W) {
+    const std::size_t n = W / 64 + 3;
+    std::vector<std::uint64_t> t(n + 3, 0), acc(n + 3, 0);
+    {
+        const std::size_t pos = W - q;
+        t[pos / 64] = m << (pos % 64);
+        if (pos % 64 != 0) t[pos / 64 + 1] = m >> (64 - pos % 64);
+    }
+    std::size_t len = n;
+    zt_raw_divsmall(t.data(), len, D);
+    while (len > 0 && t[len - 1] == 0) --len;
+    for (std::uint64_t j = 2; len > 0; ++j) {
+        const unsigned __int128 N  = (static_cast<unsigned __int128>(j - 1) << q) - m;
+        const std::uint64_t     Nl = static_cast<std::uint64_t>(N);
+        const std::uint64_t     Nh = static_cast<std::uint64_t>(N >> 64);
+        std::uint64_t c0 = 0, c1 = 0;
+        unsigned char cy = 0;
+        for (std::size_t i = 0; i < len; ++i) {
+            const std::uint64_t     ti = t[i];
+            const std::uint64_t     ai = acc[i];
+            const std::uint64_t     s1 = ai + ti;
+            const unsigned char     k1 = s1 < ai;
+            const std::uint64_t     s2 = s1 + cy;
+            cy     = static_cast<unsigned char>(k1 | (s2 < s1));
+            acc[i] = s2;
+            const unsigned __int128 x = static_cast<unsigned __int128>(ti) * Nl + c0;
+            const unsigned __int128 y = static_cast<unsigned __int128>(ti) * Nh + c1 + static_cast<std::uint64_t>(x >> 64);
+            t[i] = static_cast<std::uint64_t>(x);
+            c0   = static_cast<std::uint64_t>(y);
+            c1   = static_cast<std::uint64_t>(y >> 64);
+        }
+        for (std::size_t i = len; cy && i < acc.size(); ++i) { acc[i] += 1; cy = acc[i] == 0; }
+        t[len]     = c0;
+        t[len + 1] = c1;
+        std::size_t ln = len + 2;
+        const std::uint64_t d  = j * D;
+        const unsigned      sh = static_cast<unsigned>(__builtin_clzll(d));
+        const std::uint64_t dn = d << sh;
+        const std::uint64_t di = static_cast<std::uint64_t>(~static_cast<unsigned __int128>(0) / dn);
+        std::uint64_t rr = 0, p1 = 0, p2 = 0;
+        for (std::size_t i = ln; i-- > 0;) {
+            const std::uint64_t v  = t[i];
+            const std::uint64_t nh = sh ? (rr | (v >> (64 - sh))) : rr;
+            const std::uint64_t nl = v << sh;
+            unsigned __int128 qq = static_cast<unsigned __int128>(di) * nh;
+            qq += (static_cast<unsigned __int128>(nh + 1) << 64) | nl;
+            std::uint64_t       q1 = static_cast<std::uint64_t>(qq >> 64);
+            const std::uint64_t q0 = static_cast<std::uint64_t>(qq);
+            std::uint64_t rem = nl - q1 * dn;
+            { const std::uint64_t mk = static_cast<std::uint64_t>(0) - static_cast<std::uint64_t>(rem > q0); q1 += mk; rem += dn & mk; }
+            if (__builtin_expect(rem >= dn, 0)) { ++q1; rem -= dn; }
+            rr = rem;
+            if (q == 0) {
+                t[i] = q1;
+            } else {
+                if (i + 1 < ln) t[i + 1] = (p1 >> q) | (p2 << (64 - q));
+                p2 = p1;
+                p1 = q1;
+            }
+        }
+        if (q != 0) t[0] = (p1 >> q) | (p2 << (64 - q));
+        while (ln > 0 && t[ln - 1] == 0) --ln;
+        len = ln;
+    }
+    std::size_t al = acc.size();
+    while (al > 1 && acc[al - 1] == 0) --al;
+    multiprecision::budetail::limb_vec lv;
+    lv.resize(al);
+    for (std::size_t i = 0; i < al; ++i) lv[i] = acc[i];
+    BigUInt r = multiprecision::constants::bfdetail::unit(W);
+    r.sub_mutable(BigUInt(std::move(lv)));
+    return r;
+}
+
+} // namespace
+
 BigUInt zt_one_minus_pow(std::uint64_t m, unsigned q, std::uint64_t u, std::uint64_t D, std::size_t W) {
     using multiprecision::constants::bfdetail::unit;
+    if (u == 1 && q < 64 && W >= q + 64 && D >= 2 && D < (std::uint64_t(1) << 32) && m != 0 && (q == 63 || m < (std::uint64_t(1) << q))) return zt_one_minus_pow_raw(m, q, D, W);
     BigUInt t = unit(W);
     t.mul_small_mutable(m);
     t.shift_right_mutable(q);
@@ -118,6 +218,7 @@ BigUInt zt_one_minus_pow_x(std::uint64_t m, unsigned q, unsigned e, std::uint64_
 }
 
 BigUInt zt_one_minus_pow_short(std::uint64_t m, unsigned q, std::uint64_t D, std::size_t W) {
+    if (q < 64 && W >= q + 64 && D >= 2 && D < (std::uint64_t(1) << 32) && m != 0 && m < (std::uint64_t(1) << q)) return zt_one_minus_pow_raw(m, q, D, W);
     return zt_one_minus_pow_x(m, q, 0, D, W);
 }
 
@@ -154,22 +255,23 @@ bool zt_short_fraction(const BigUInt& ffix, std::size_t W, unsigned qmax, std::u
     return fl.is_zero();
 }
 
+std::uint64_t zt_d_even(std::uint64_t i) { return (2 * i - 1) * (2 * i); }
+std::uint64_t zt_d_odd(std::uint64_t i)  { return (2 * i) * (2 * i + 1); }
+
 BigUInt zt_exp_small_neg(const BigUInt& y, std::size_t W) {
     using multiprecision::constants::bfdetail::unit;
-    using multiprecision::constants::bfdetail::fx_mul;
-    BigUInt pos = unit(W);
-    BigUInt neg = BigUInt::zero();
-    BigUInt t   = unit(W);
-
-    for (std::uint64_t k = 1; ; ++k) {
-        t = fx_mul(t, y, W);
-        t.div_small_mutable(k);
-        if (t.is_zero()) break;
-        if (k & 1u) neg.add_mutable(t); else pos.add_mutable(t);
-    }
-
-    pos.sub_mutable(neg);
-    return pos;
+    if (y.is_zero()) return unit(W);
+    const BigUInt w  = ::fizmo::math::detail::fx_mul(y, y, W);
+    const double  lw = w.is_zero() ? -static_cast<double>(W) - 8.0 : static_cast<double>(w.bit_length()) - static_cast<double>(W);
+    const std::size_t T = ::fizmo::math::detail::fx_series_terms(lw, W, zt_d_even) + 1;
+    std::size_t m = static_cast<std::size_t>(std::sqrt(static_cast<double>(2 * T)));
+    if (m < 1) m = 1;
+    const std::vector<BigUInt> pw = ::fizmo::math::detail::fx_powers(w, W, m);
+    BigUInt ch = (m >= 1 && T >= 1) ? ::fizmo::math::detail::fx_series(pw, W, T, zt_d_even) : unit(W);
+    BigUInt sh = ::fizmo::math::detail::fx_series(pw, W, T, zt_d_odd);
+    sh = ::fizmo::math::detail::fx_mul(sh, y, W);
+    ch.sub_mutable(sh);
+    return ch;
 }
 
 bool zt_split(const BigFloat& s, std::size_t W, std::int64_t& n, BigUInt& ffix) {
@@ -210,6 +312,68 @@ bool zt_split(const BigFloat& s, std::size_t W, std::int64_t& n, BigUInt& ffix) 
     ffix.sub_mutable(fr);
     return true;
 }
+
+namespace {
+
+struct zt_bseries {
+    std::size_t              Lf = 0;
+    std::size_t              FB = 0;
+    std::size_t              nc = 0;
+    std::vector<FixedSigned> CA;
+    std::vector<double>      lc;
+};
+
+bool zt_bs_build(const BigUInt& ffix, std::size_t W, double ljmin, zt_bseries& bs) {
+    using multiprecision::constants::bfdetail::unit;
+    bs.Lf = (W + 63) / 64;
+    bs.FB = bs.Lf * 64;
+    BigUInt fb = ffix;
+    fb.shift_left_mutable(bs.FB - W);
+    const BigUInt one = unit(bs.FB);
+    BigUInt       c   = one;
+    for (std::uint64_t i = 0; ; ++i) {
+        if (c.is_zero()) break;
+        const double l = static_cast<double>(c.bit_length()) - static_cast<double>(bs.FB);
+        FixedSigned row(bs.FB, 1);
+        if (!row.assign(c, (i & 1u) != 0, -static_cast<std::int64_t>(bs.FB))) return false;
+        bs.CA.push_back(std::move(row));
+        bs.lc.push_back(l);
+        if (l - static_cast<double>(i) * ljmin < -static_cast<double>(bs.FB) - 8.0) break;
+        if (i > 16 * W) return false;
+        BigUInt g = fb;
+        g.add_mutable(one.mul_small(i));
+        c = ::fizmo::math::detail::fx_mul(c, g, bs.FB);
+        c.div_small_mutable(i + 1);
+    }
+    bs.nc = bs.lc.size();
+    return bs.nc > 0;
+}
+
+BigUInt zt_bs_eval(const zt_bseries& bs, std::uint64_t j, std::size_t wj) {
+    const double      ljj = std::log2(static_cast<double>(j));
+    std::size_t       I   = 0;
+    while (I + 1 < bs.nc && bs.lc[I + 1] - static_cast<double>(I + 1) * ljj >= -static_cast<double>(wj) - 8.0) ++I;
+    const double      ljl = ljj - 1.0e-9;
+    const std::size_t gd  = 8 + zt_bitlen(I + 1);
+    FixedSigned       acc(bs.FB, 1);
+    auto lowlimb = [&](std::size_t i) -> std::size_t {
+        const double v  = static_cast<double>(wj + gd) - std::floor(static_cast<double>(i) * ljl);
+        const double vb = std::min(std::max(v, 1.0), static_cast<double>(bs.FB));
+        return acc.window_low(static_cast<std::size_t>(vb));
+    };
+    const SmallDivisor dj(j);
+    std::size_t lo = lowlimb(I);
+    acc.add(bs.CA[I], lo);
+    for (std::size_t i = I; i-- > 0;) {
+        lo = lowlimb(i);
+        acc.div_small(dj, lo);
+        acc.add(bs.CA[i], lo);
+    }
+    if (acc.is_negative()) return BigUInt::zero();
+    return acc.magnitude_scaled();
+}
+
+} // namespace
 
 std::vector<BigFloat> zt_powers(const BigFloat& s, std::uint64_t M, const BigFloatContext& wc) {
     using multiprecision::constants::bfdetail::unit;
@@ -258,6 +422,10 @@ std::vector<BigFloat> zt_powers(const BigFloat& s, std::uint64_t M, const BigFlo
     }
 
     const bool          use_lo = frac && !fl.is_zero();
+    zt_bseries          bs;
+    bool                bs_tried = false;
+    bool                bs_ok    = false;
+    BigUInt             L2     = BigUInt::zero();
     std::vector<BigUInt> P, L;
     if (frac) P.assign(static_cast<std::size_t>(M) + 1, unit(W));
     if (use_lo) L.assign(static_cast<std::size_t>(M) + 1, BigUInt::zero());
@@ -270,13 +438,94 @@ std::vector<BigFloat> zt_powers(const BigFloat& s, std::uint64_t M, const BigFlo
         const std::uint64_t a = spf[k], b = k / spf[k];
 
         if (a != k) {
-            if (frac)   P[k] = fx_mul(P[a], P[b], W);
             if (use_lo) { L[k] = L[a]; L[k].add_mutable(L[b]); }
+            if (frac && !use_lo) {
+                P[k] = fx_mul(P[a], P[b], W);
+                if (n == 0) {
+                    pw[k] = BigFloat(P[k], false, -static_cast<std::int64_t>(W)).rounded(wc);
+                } else if (static_cast<double>(an) * std::log2(static_cast<double>(k)) < 62.0) {
+                    std::uint64_t kn = 1;
+                    for (std::uint64_t t = 0; t < an; ++t) kn *= k;
+                    if (n > 0) {
+                        BigUInt q = P[k];
+                        q.shift_left_mutable(64);
+                        q.div_small_mutable(kn);
+                        pw[k] = BigFloat(std::move(q), false, -static_cast<std::int64_t>(W) - 64).rounded(wc);
+                    } else {
+                        pw[k] = BigFloat(P[k].mul_small(kn), false, -static_cast<std::int64_t>(W)).rounded(wc);
+                    }
+                } else {
+                    pw[k] = BigFloat::mul(pw[a], pw[b], wc);
+                }
+                continue;
+            }
+            if (frac) P[k] = fx_mul(P[a], P[b], W);
             pw[k] = BigFloat::mul(pw[a], pw[b], wc);
             continue;
         }
 
         BigFloat v = BigFloat::one();
+
+        if (frac && use_lo && W >= zt_exp_path_min_bits && k >= 11) {
+            if (!bs_tried) {
+                bs_tried = true;
+                bs_ok    = zt_bs_build(ffix, W, std::log2(10.0), bs);
+            }
+            if (bs_ok) {
+                BigUInt R = zt_bs_eval(bs, k - 1, W + 8);
+                if (!R.is_zero()) {
+                    R.shift_right_mutable(bs.FB - W);
+                    BigUInt pk = ::fizmo::math::detail::fx_mul(P[k - 1], R, W);
+                    P[k] = pk;
+                    BigFloat v(std::move(pk), false, -static_cast<std::int64_t>(W));
+                    if (n != 0) {
+                        const BigFloat kn(hzdetail::hz_upow(BigUInt(k), an));
+                        v = (n > 0) ? BigFloat::div(v, kn, wc) : BigFloat::mul(v, kn, wc);
+                    } else {
+                        v = v.rounded(wc);
+                    }
+                    pw[k] = std::move(v);
+                    continue;
+                }
+            }
+        }
+
+        if (frac && use_lo && W >= zt_exp_path_min_bits) {
+            if (k == 2) L[k] = ln2_fixed(W);
+            else {
+                BigUInt t = atanh_inv_fixed(2 * k - 1, W);
+                t.shift_left_mutable(1);
+                L[k] = L[k - 1];
+                L[k].add_mutable(t);
+            }
+            if (L2.is_zero()) L2 = ln2_fixed(W);
+            BigUInt y = ::fizmo::math::detail::fx_mul(ffix, L[k], W);
+            std::uint64_t sh = 0;
+            {
+                BigUInt q2 = y;
+                q2.shift_left_mutable(8);
+                q2 = q2 / L2;
+                sh = q2.get_lowest_bits() >> 8;
+            }
+            BigUInt r = y;
+            r.sub_mutable(L2.mul_small(sh));
+            while (!(r < L2)) { r.sub_mutable(L2); ++sh; }
+            BigUInt arg = L2;
+            arg.sub_mutable(r);
+            std::size_t eb = 0;
+            BigUInt pk = ::fizmo::math::detail::exp_fx(arg, W, eb);
+            pk.shift_right_mutable(static_cast<std::size_t>(sh) + 1);
+            P[k] = pk;
+            BigFloat v(std::move(pk), false, -static_cast<std::int64_t>(W));
+            if (n != 0) {
+                const BigFloat kn(hzdetail::hz_upow(BigUInt(k), an));
+                v = (n > 0) ? BigFloat::div(v, kn, wc) : BigFloat::mul(v, kn, wc);
+            } else {
+                v = v.rounded(wc);
+            }
+            pw[k] = std::move(v);
+            continue;
+        }
 
         if (frac) {
             if (short_f)     P[k] = fx_mul(P[k - 1], zt_one_minus_pow_short(m, q, k, W), W);
@@ -311,10 +560,228 @@ std::vector<BigFloat> zt_powers(const BigFloat& s, std::uint64_t M, const BigFlo
     return pw;
 }
 
+std::vector<BigFloat> zt_powers_graded(const BigFloat& s, std::uint64_t M, const BigFloatContext& wc, double rate) {
+    using multiprecision::constants::bfdetail::unit;
+    using multiprecision::constants::bfdetail::fx_mul;
+    if (!(rate > 0.0) || M < 2 || M >= (std::uint64_t(1) << 32)) return zt_powers(s, M, wc);
+    const std::size_t G = 2 * zt_bitlen(M) + zt_bitlen(wc.precision) + 24;
+    const std::size_t W = wc.precision + G;
+    std::int64_t      n = 0;
+    BigUInt           ffix;
+    if (!zt_split(s, W, n, ffix) || ffix.is_zero()) return zt_powers(s, M, wc);
+    const std::uint64_t an = static_cast<std::uint64_t>(n < 0 ? -n : n);
+    if (static_cast<double>(an) * std::log2(static_cast<double>(M)) > 64.0 * static_cast<double>(wc.precision) + 4096.0) return zt_powers(s, M, wc);
+    std::uint64_t m = 0;
+    unsigned      q = 62;
+    bool          short_f = false;
+    bool          full    = false;
+    {
+        BigUInt lo  = ffix;
+        BigUInt msk = unit(W - 40);
+        msk.sub_small_mutable(1);
+        lo.and_mutable(msk);
+        if (lo.is_zero()) {
+            BigUInt hi = ffix;
+            hi.shift_right_mutable(W - 40);
+            m = hi.get_lowest_bits();
+            q = 40;
+            while ((m & 1u) == 0 && q > 0) { m >>= 1; --q; }
+            short_f = true;
+        } else {
+            BigUInt hi = ffix;
+            hi.shift_right_mutable(W - 62);
+            m = hi.is_zero() ? 0 : hi.get_lowest_bits();
+            hi.shift_left_mutable(W - 62);
+            BigUInt fl = ffix;
+            fl.sub_mutable(hi);
+            if (!fl.is_zero()) full = true;
+            while (m != 0 && (m & 1u) == 0 && q > 0) { m >>= 1; --q; }
+        }
+    }
+    auto scale = [&](std::uint64_t k) -> std::size_t {
+        const double v = static_cast<double>(W) - rate * static_cast<double>(k - 1);
+        const double lo = static_cast<double>(64 + G);
+        return (v < lo) ? (64 + G) : static_cast<std::size_t>(v);
+    };
+    zt_bseries bs;
+    BigFloat   Ff;
+    if (full) {
+        if (W < zt_exp_path_min_bits || !zt_bs_build(ffix, W, std::log2(10.0), bs)) return zt_powers(s, M, wc);
+        Ff = BigFloat(ffix, false, -static_cast<std::int64_t>(W));
+    }
+    std::vector<BigFloat>      pw(static_cast<std::size_t>(M) + 1, BigFloat::one());
+    std::vector<std::uint64_t> spf(static_cast<std::size_t>(M) + 1, 0);
+    std::vector<BigUInt>       P(static_cast<std::size_t>(M) + 1);
+    std::vector<std::size_t>   S(static_cast<std::size_t>(M) + 1, W);
+    P[1] = unit(W);
+    auto take = [&](std::uint64_t i, std::size_t sk) {
+        BigUInt t = P[i];
+        if (S[i] > sk) t.shift_right_mutable(S[i] - sk);
+        return t;
+    };
+    for (std::uint64_t k = 2; k <= M; ++k) {
+        if (spf[k] == 0) {
+            for (std::uint64_t j = k; j <= M; j += k) if (spf[j] == 0) spf[j] = k;
+        }
+        const std::uint64_t   a  = spf[k], b = k / spf[k];
+        const std::size_t     sk = scale(k);
+        const BigFloatContext oc(BigFloatContext::clamp_precision(sk - G), RoundingMode::nearest_even);
+        if (a != k) {
+            P[k] = fx_mul(take(a, sk), take(b, sk), sk);
+        } else if (full && k < 11) {
+            const BigFloatContext ec(BigFloatContext::clamp_precision(sk + 16), RoundingMode::nearest_even);
+            const BigFloat        e = exp(-BigFloat::mul(Ff, ln(BigFloat(k), ec), ec), ec);
+            if (!::fizmo::math::detail::to_fixed_floor(e, sk, P[k])) return zt_powers(s, M, wc);
+        } else if (full) {
+            BigUInt R = zt_bs_eval(bs, k - 1, sk + 8);
+            if (R.is_zero()) return zt_powers(s, M, wc);
+            R.shift_right_mutable(bs.FB - sk);
+            P[k] = fx_mul(take(k - 1, sk), R, sk);
+        } else if (m == 0) {
+            P[k] = take(k - 1, sk);
+        } else {
+            P[k] = fx_mul(take(k - 1, sk), short_f ? zt_one_minus_pow_short(m, q, k, sk) : zt_one_minus_pow(m, q, 1, k, sk), sk);
+        }
+        S[k] = sk;
+        if (n == 0) {
+            pw[k] = BigFloat(P[k], false, -static_cast<std::int64_t>(sk)).rounded(oc);
+        } else if (static_cast<double>(an) * std::log2(static_cast<double>(k)) < 62.0) {
+            std::uint64_t kn = 1;
+            for (std::uint64_t t = 0; t < an; ++t) kn *= k;
+            if (n > 0) {
+                BigUInt v = P[k];
+                v.shift_left_mutable(64);
+                v.div_small_mutable(kn);
+                pw[k] = BigFloat(std::move(v), false, -static_cast<std::int64_t>(sk) - 64).rounded(oc);
+            } else {
+                pw[k] = BigFloat(P[k].mul_small(kn), false, -static_cast<std::int64_t>(sk)).rounded(oc);
+            }
+        } else {
+            const BigFloat kn(hzdetail::hz_upow(BigUInt(k), an));
+            const BigFloat v(P[k], false, -static_cast<std::int64_t>(sk));
+            pw[k] = (n > 0) ? BigFloat::div(v, kn, oc) : BigFloat::mul(v, kn, oc);
+        }
+    }
+    return pw;
+}
+
 void zt_borwein_step(BigUInt& c, std::uint64_t n, std::uint64_t i) {
     c.mul_small_mutable(2 * (n + i - 1));
     c.mul_small_mutable(n - i + 1);
     c.div_small_mutable(i * (2 * i - 1));
+}
+
+bool zt_em_tail(const BigFloat& s, const BigFloat& om, const BigFloat& Nb, const BigFloat& NS, std::size_t w, BigFloat& out, std::uint64_t& terms) {
+    using multiprecision::constants::bfdetail::unit;
+    const BigFloatContext wc(w, RoundingMode::nearest_even);
+    const double          wd  = static_cast<double>(w);
+    const double          lS  = NS.is_zero() ? 0.0 : gmdetail::gm_log2_fine(NS.abs());
+    BigFloat S = -BigFloat::div(BigFloat::mul(NS, Nb, wc), om, wc);
+    S = BigFloat::add(S, NS.scaled_pow2(-1), wc);
+    const BigFloat s2  = BigFloat::mul(s, s, wc);
+    const BigFloat N2  = BigFloat::mul(Nb, Nb, wc);
+    const BigFloat iN2 = N2.reciprocal(wc);
+    auto qj = [&](std::uint64_t j, const BigFloatContext& c) {
+        BigFloat q = BigFloat::add(s2, BigFloat::mul(s, BigFloat(4 * j - 1), c), c);
+        return BigFloat::add(q, BigFloat((2 * j) * (2 * j - 1)), c);
+    };
+    const std::uint64_t J0 = static_cast<std::uint64_t>(wd / 16.0) + 8;
+    multiprecision::constants::detail::tangent_reserve(static_cast<std::size_t>(J0) + 2);
+    BigFloat      U    = BigFloat::div(s, BigFloat::mul(Nb, BigFloat(static_cast<std::uint64_t>(2)), wc), wc);
+    double        prev = std::numeric_limits<double>::infinity();
+    std::uint64_t j    = 1;
+    const std::uint64_t cap = 64 * static_cast<std::uint64_t>(w) + 64;
+    bool done = false;
+    for (; j < J0 && j <= cap; ++j) {
+        const BigFloat b = multiprecision::constants::bernoulli_float(2 * j, wc);
+        const BigFloat T = BigFloat::mul(BigFloat::mul(b, U, wc), NS, wc);
+        const double   lt = T.is_zero() ? -1.0e18 : gmdetail::gm_log2_fine(T.abs());
+        if (lt < lS - wd - 4.0) { done = true; break; }
+        if (j > 3 && lt > prev) return false;
+        prev = lt;
+        S = BigFloat::add(S, T, wc);
+        U = BigFloat::mul(BigFloat::mul(U, qj(j, wc), wc), iN2, wc);
+        U = BigFloat::div(U, BigFloat((2 * j + 1) * (2 * j + 2)), wc);
+    }
+    if (!done) {
+        BigFloat f = BigFloat::one();
+        for (std::uint64_t t = 2; t <= 2 * j; ++t) f = BigFloat::mul(f, BigFloat(t), wc);
+        const BigFloat tp  = multiprecision::constants::two_pi(wc);
+        BigFloat       tpp = BigFloat::one();
+        {
+            BigFloat b = tp;
+            for (std::uint64_t e = 2 * j; e != 0; e >>= 1) {
+                if (e & 1u) tpp = BigFloat::mul(tpp, b, wc);
+                if (e > 1)  b = BigFloat::mul(b, b, wc);
+            }
+        }
+        BigFloat R = BigFloat::div(BigFloat::mul(U, f, wc), tpp, wc);
+        R = BigFloat::mul(R, NS, wc).scaled_pow2(1);
+        const BigFloat i4 = BigFloat::mul(BigFloat::mul(tp, tp, wc), N2, wc).reciprocal(wc);
+        std::vector<BigUInt> zk;
+        const std::size_t    zw = w + 8;
+        {
+            const BigUInt top = unit(zw);
+            for (std::uint64_t k = 2; ; ++k) {
+                BigUInt d = BigUInt::one();
+                BigUInt b(k);
+                for (std::uint64_t e = 2 * j; e != 0; e >>= 1) {
+                    if (e & 1u) d = d * b;
+                    if (e > 1)  b = b * b;
+                    if (d.bit_length() > zw + 2) break;
+                }
+                if (d.bit_length() > zw) break;
+                zk.push_back(top / d);
+            }
+        }
+        std::vector<SmallDivisor> zd;
+        zd.reserve(zk.size());
+        for (std::size_t i = 0; i < zk.size(); ++i) zd.emplace_back((i + 2) * (i + 2));
+        for (; j <= cap; ++j) {
+            const double lt = R.is_zero() ? -1.0e18 : gmdetail::gm_log2_fine(R.abs());
+            if (lt < lS - wd - 4.0) { done = true; break; }
+            if (lt > prev) return false;
+            prev = lt;
+            const double q = wd + lt - lS + 24.0;
+            const std::size_t pr = (q < 64.0) ? 64 : (q < wd ? static_cast<std::size_t>(q) : w);
+            const BigFloatContext tc(pr, RoundingMode::nearest_even);
+            BigUInt zs = BigUInt::zero();
+            for (const BigUInt& v : zk) zs.add_mutable(v);
+            const BigFloat z = BigFloat::add(BigFloat::one(), BigFloat(zs, false, -static_cast<std::int64_t>(zw)), tc);
+            BigFloat T = BigFloat::mul(R, z, tc);
+            if (j % 2 == 0) T = -T;
+            S = BigFloat::add(S, T, wc);
+            R = BigFloat::mul(BigFloat::mul(R, qj(j, tc), tc), i4, tc);
+            for (std::size_t i = 0; i < zk.size(); ++i) zk[i].div_small_mutable(zd[i]);
+            while (!zk.empty() && zk.back().is_zero()) zk.pop_back();
+        }
+    }
+    if (!done) return false;
+    out   = S;
+    terms = j;
+    return true;
+}
+
+std::uint64_t zt_em_terms(std::size_t w, double sd) {
+    return static_cast<std::uint64_t>(std::ceil(static_cast<double>(w) * 0.6931471805599453 / 6.283185307179586 * 1.06 + 0.5 * std::fabs(sd) + 8.0));
+}
+
+zt_val zt_em(const BigFloat& s, const BigFloat& om, std::size_t want) {
+    const double sd = zt_to_double(s);
+    if (!(sd >= 0.5) || sd > 1.0e6) return zt_val{BigFloat::undefined(), 0.0};
+    const std::size_t     w = want + 32 + zt_bitlen(want);
+    const BigFloatContext wc(w, RoundingMode::nearest_even);
+    const std::uint64_t   N = zt_em_terms(w, sd);
+    if (N >= (std::uint64_t(1) << 20)) return zt_val{BigFloat::undefined(), 0.0};
+    const std::vector<BigFloat> pw = zt_powers(s, N, wc);
+    BigFloat S = BigFloat::zero();
+    for (std::uint64_t k = 1; k < N; ++k) S = BigFloat::add(S, pw[k], wc);
+    BigFloat      tail;
+    std::uint64_t jt = 0;
+    if (!zt_em_tail(s, om, BigFloat(N), pw[N], w, tail, jt)) return zt_val{BigFloat::undefined(), 0.0};
+    S = BigFloat::add(S, tail, wc);
+    const double units = 4.0 * static_cast<double>(N + jt) + 16.0;
+    return zt_val{S.rounded(BigFloatContext(want, RoundingMode::nearest_even)), std::log2(units) - 30.0 > 2.0 ? std::log2(units) - 30.0 : 2.0};
 }
 
 zt_val zt_core(const BigFloat& s, const BigFloat& om, std::size_t want) {
@@ -342,6 +809,10 @@ zt_val zt_core(const BigFloat& s, const BigFloat& om, std::size_t want) {
         return zt_val{BigFloat(A).scaled_pow2(-F).rounded(wc), std::log2(ce + 2.0) + 1.0};
     }
 
+    if (want >= zt_em_min_bits) {
+        const zt_val e = zt_em(s, om, want);
+        if (e.v.is_finite()) return e;
+    }
     const std::uint64_t         n  = nb;
     const std::vector<BigFloat> pw = zt_powers(s, n, wc);
     BigUInt c  = BigUInt::one();
@@ -379,72 +850,150 @@ zt_shift::zt_shift(const BigFloat& s, std::size_t want) : s_(s), want_(want), wb
     const double as = std::fabs(zt_to_double(s));
     n_  = static_cast<std::uint64_t>(std::ceil((0.7625 * static_cast<double>(want + 40) + as + 8.0) / 6.283185307179586 * 1.15 + 8.0));
     wb_ = want + 40 + zt_bitlen(n_);
-    const BigFloatContext wc(wb_, RoundingMode::nearest_even);
-    inv_.assign(static_cast<std::size_t>(n_) + 1, BigFloat::zero());
-    for (std::uint64_t n = 1; n <= n_; ++n) inv_[n] = BigFloat::div(BigFloat::one(), BigFloat(n), wc);
+}
+
+bool zt_shift::bern_at(std::size_t j) {
+    using multiprecision::constants::bfdetail::unit;
+    if (bern_.size() > j) return true;
+    const BigFloat        one = BigFloat::one();
+    const BigFloatContext bc(wb_, RoundingMode::nearest_even);
+    const BigFloatContext fc(wb_ + 16, RoundingMode::nearest_even);
+    const std::size_t     J0 = wb_ / 16 + 8;
+    if (bern_.empty()) bern_.push_back(BigFloat::zero());
+    while (bern_.size() <= j) {
+        const std::size_t i = bern_.size();
+        if (i < J0) {
+            if (fact_i_ == 0 || fact_i_ + 1 != i) {
+                fact_ = one;
+                for (std::uint64_t t = 2; t <= 2 * i; ++t) fact_ = BigFloat::mul(fact_, BigFloat(t), fc);
+            } else {
+                fact_ = BigFloat::mul(fact_, BigFloat(static_cast<std::uint64_t>((2 * i - 1) * (2 * i))), fc);
+            }
+            fact_i_ = i;
+            bern_.push_back(BigFloat::div(multiprecision::constants::bernoulli_float(2 * i, BigFloatContext(wb_ + 8, RoundingMode::nearest_even)), fact_, bc));
+            continue;
+        }
+        const std::size_t zw = wb_ + 16;
+        if (zk_.empty() && !zinit_) {
+            zinit_ = true;
+            const BigUInt top = unit(zw);
+            for (std::uint64_t k = 2; ; ++k) {
+                BigUInt d = BigUInt::one();
+                BigUInt b(k);
+                for (std::uint64_t e = 2 * (i - 1); e != 0; e >>= 1) {
+                    if (e & 1u) d = d * b;
+                    if (e > 1)  b = b * b;
+                    if (d.bit_length() > zw + 2) break;
+                }
+                if (d.bit_length() > zw) break;
+                zk_.push_back(top / d);
+            }
+            BigUInt zs = BigUInt::zero();
+            for (const BigUInt& v : zk_) zs.add_mutable(v);
+            zprev_ = BigFloat::add(one, BigFloat(zs, false, -static_cast<std::int64_t>(zw)), fc);
+            const BigFloat tp = multiprecision::constants::two_pi(fc);
+            i4p2_ = BigFloat::mul(tp, tp, fc).reciprocal(fc);
+        }
+        if (zkd_.size() < zk_.size()) {
+            zkd_.clear();
+            for (std::size_t t = 0; t < zk_.size(); ++t) zkd_.emplace_back((t + 2) * (t + 2));
+        }
+        for (std::size_t t = 0; t < zk_.size(); ++t) zk_[t].div_small_mutable(zkd_[t]);
+        while (!zk_.empty() && zk_.back().is_zero()) zk_.pop_back();
+        BigUInt zs = BigUInt::zero();
+        for (const BigUInt& v : zk_) zs.add_mutable(v);
+        const BigFloat zc = BigFloat::add(one, BigFloat(zs, false, -static_cast<std::int64_t>(zw)), fc);
+        BigFloat b = BigFloat::mul(bern_[i - 1], BigFloat::div(zc, zprev_, fc), fc);
+        b = -BigFloat::mul(b, i4p2_, bc);
+        zprev_ = zc;
+        bern_.push_back(b);
+    }
+    return true;
 }
 
 zt_val zt_shift::at(std::uint64_t k) {
-    const BigFloatContext wc(wb_, RoundingMode::nearest_even);
-    const BigFloat        one = BigFloat::one();
-    const BigFloat        sig = hzdetail::hz_xadd(zt_one_minus(s_), BigFloat(k));
-    if (!started_ || k < k_) {
-        p_ = zt_powers(sig, n_, wc);
-        started_ = true;
-    } else {
-        for (std::uint64_t j = k_; j < k; ++j) {
-            for (std::uint64_t n = 2; n <= n_; ++n) p_[n] = BigFloat::mul(p_[n], inv_[n], wc);
+    return at(k, want_);
+}
+
+zt_val zt_shift::at(std::uint64_t k, std::size_t prec) {
+    const BigFloat    one = BigFloat::one();
+    const BigFloat    sig = hzdetail::hz_xadd(zt_one_minus(s_), BigFloat(k));
+    const std::size_t pr  = std::min(prec, want_) + 24 + zt_bitlen(n_);
+    if (!started_ || k < k_ || pr > F_) {
+        const BigFloatContext ic(BigFloatContext::clamp_precision(pr + 16), RoundingMode::nearest_even);
+        const std::vector<BigFloat> pw = zt_powers(sig, n_, ic);
+        P_.assign(static_cast<std::size_t>(n_) + 1, BigUInt());
+        for (std::uint64_t n = 1; n <= n_; ++n) {
+            if (!::fizmo::math::detail::to_fixed_floor(pw[n], pr, P_[n])) return zt_val{BigFloat::undefined(), 0.0};
         }
+        F_       = pr;
+        nact_    = n_;
+        started_ = true;
+        k_       = k;
+    } else {
+        if (pr < F_) {
+            for (std::uint64_t n = 1; n <= nact_; ++n) P_[n].shift_right_mutable(F_ - pr);
+            F_ = pr;
+        }
+        if (Pd_.size() <= n_) {
+            Pd_.clear();
+            for (std::uint64_t n = 0; n <= n_; ++n) Pd_.emplace_back(n < 2 ? 2 : n);
+        }
+        for (std::uint64_t j = k_; j < k; ++j) {
+            for (std::uint64_t n = 2; n <= nact_; ++n) P_[n].div_small_mutable(Pd_[n]);
+            while (nact_ > 1 && P_[nact_].is_zero()) --nact_;
+        }
+        k_ = k;
     }
-    k_ = k;
-    const double sd   = zt_to_double(sig);
-    const double wd   = static_cast<double>(wb_);
-    BigFloat     sum  = BigFloat::zero();
-    bool         done = false;
-    for (std::uint64_t n = 1; n < n_; ++n) {
-        sum = BigFloat::add(sum, p_[n], wc);
-        if (sd > 1.0) {
+    const BigFloatContext wc(BigFloatContext::clamp_precision(F_ + 8), RoundingMode::nearest_even);
+    const double          wd   = static_cast<double>(F_);
+    const double          sd   = zt_to_double(sig);
+    const std::uint64_t   lim  = std::min<std::uint64_t>(nact_, n_ - 1);
+    BigUInt               S;
+    bool                  done = nact_ < n_ || P_[n_].is_zero();
+    for (std::uint64_t n = 1; n <= lim; ++n) {
+        if (P_[n].is_zero()) { done = true; break; }
+        S.add_mutable(P_[n]);
+        if (!done && sd > 1.0) {
             const double m  = static_cast<double>(n + 1);
             const double tb = -sd * std::log2(m) + std::log2(1.0 + m / (sd - 1.0));
-            if (tb < -wd) {
-                done = true;
-                break;
-            }
+            if (tb < -wd) { done = true; break; }
         }
     }
+    BigFloat sum(std::move(S), false, -static_cast<std::int64_t>(F_));
     if (!done) {
         const BigFloat Nb(n_);
-        const BigFloat pN  = p_[n_];
+        const BigFloat pN(P_[n_], false, -static_cast<std::int64_t>(F_));
         const BigFloat sm1 = hzdetail::hz_xadd(sig, one, true);
         if (sm1.is_zero()) return zt_val{BigFloat::undefined(), 0.0};
         sum = BigFloat::add(sum, BigFloat::div(BigFloat::mul(pN, Nb, wc), sm1, wc), wc);
         sum = BigFloat::add(sum, pN.scaled_pow2(-1), wc);
-        const BigFloat iN2  = BigFloat::mul(inv_[n_], inv_[n_], wc);
-        BigFloat       poch = sig;
-        BigFloat       qu   = BigFloat::mul(pN, inv_[n_], wc);
-        double         prev = std::numeric_limits<double>::infinity();
+        BigFloat w    = BigFloat::div(BigFloat::mul(pN, sig, wc), Nb, wc);
+        double   prev = std::numeric_limits<double>::infinity();
         for (std::size_t j = 1;; ++j) {
-            if (bern_.size() <= j) {
-                if (bern_.empty()) bern_.push_back(BigFloat::zero());
-                while (bern_.size() <= j) {
-                    const std::size_t i = bern_.size();
-                    BigFloat f = one;
-                    for (std::uint64_t t = 2; t <= 2 * i; ++t) f = BigFloat::mul(f, BigFloat(t), BigFloatContext(wb_ + 16, RoundingMode::nearest_even));
-                    bern_.push_back(BigFloat::div(multiprecision::constants::bernoulli(2 * i, BigFloatContext(wb_ + 8, RoundingMode::nearest_even)), f, wc));
-                }
+            if (!bern_at(j)) return zt_val{BigFloat::undefined(), 0.0};
+            std::size_t p = F_;
+            if (j > 1 && prev < 0.0 && std::isfinite(prev)) {
+                const double q = wd + prev + 24.0;
+                p = (q < 64.0) ? 64 : (q < wd ? static_cast<std::size_t>(q) : F_);
             }
-            const BigFloat term = BigFloat::mul(BigFloat::mul(poch, qu, wc), bern_[j], wc);
-            const double   lt   = term.is_zero() ? -std::numeric_limits<double>::infinity() : gmdetail::gm_log2_fine(term.abs());
+            const BigFloatContext tc(p, RoundingMode::nearest_even);
+            const BigFloat term = BigFloat::mul(w, bern_[j].rounded(tc), tc);
+            const double   lt   = term.is_zero() ? -std::numeric_limits<double>::infinity() : hzdetail::hz_l2(term);
             if (lt < -wd - 2.0) break;
             if (j > 3 && lt > prev) return zt_val{BigFloat::undefined(), 0.0};
             prev = lt;
             sum  = BigFloat::add(sum, term, wc);
-            poch = BigFloat::mul(BigFloat::mul(poch, hzdetail::hz_xadd(sig, BigFloat(static_cast<std::uint64_t>(2 * j - 1))), wc), hzdetail::hz_xadd(sig, BigFloat(static_cast<std::uint64_t>(2 * j))), wc);
-            qu   = BigFloat::mul(qu, iN2, wc);
+            const BigFloatContext xc(BigFloatContext::clamp_precision(p + 64), RoundingMode::nearest_even);
+            const BigFloat        f = BigFloat::mul(hzdetail::hz_xadd(sig, BigFloat(static_cast<std::uint64_t>(2 * j - 1))), hzdetail::hz_xadd(sig, BigFloat(static_cast<std::uint64_t>(2 * j))), xc);
+            w = BigFloat::mul(w, f, tc);
+            if (n_ < (std::uint64_t(1) << 31)) w = BigFloat::div(w, BigFloat(n_ * n_), tc);
+            else                               w = BigFloat::div(BigFloat::div(w, Nb, tc), Nb, tc);
             if (j > 100000) return zt_val{BigFloat::undefined(), 0.0};
         }
     }
-    return zt_val{sum.rounded(BigFloatContext(want_, RoundingMode::nearest_even)), 2.0};
+    const std::size_t op = std::min(prec, want_);
+    return zt_val{sum.rounded(BigFloatContext(BigFloatContext::clamp_precision(op), RoundingMode::nearest_even)), 2.0};
 }
 
 zt_val zt_chi_low(const BigFloat& s, const BigFloat& om, std::size_t want) {

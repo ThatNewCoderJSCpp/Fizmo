@@ -1093,7 +1093,9 @@ struct fixed_for {
         long long top = 0;
         if (!load(x, X, top) || !(X < fx::one())) return false;
         if (top < -10) return finish(x.is_negative(), K::atanh_series(X), 0, 10, out);
-        const sfx r = K::log1p(sfx{ fdiv(X.shl(1), fx::one() - X), false });
+        const fx D = fx::one() - X;
+        if (D.top() < static_cast<long long>(frac) - 50) return false;
+        const sfx r = K::log1p(sfx{ fdiv(X.shl(1), D), false });
         return finish(x.is_negative(), r.m.shr(1), 0, 14, out);
     }
 
@@ -1102,7 +1104,9 @@ struct fixed_for {
         long long top = 0;
         if (!load(x, X, top) || top >= 56 || !(fx::one() < X)) return false;
         if (top >= 10) return finish(x.is_negative(), K::atanh_series(fdiv(fx::one(), X)), 0, 10, out);
-        const sfx r = K::log1p(sfx{ fdiv(fx::from_int(2), X - fx::one()), false });
+        const fx D = X - fx::one();
+        if (D.top() < static_cast<long long>(frac) - 50) return false;
+        const sfx r = K::log1p(sfx{ fdiv(fx::from_int(2), D), false });
         return finish(x.is_negative(), r.m.shr(1), 0, 14, out);
     }
 

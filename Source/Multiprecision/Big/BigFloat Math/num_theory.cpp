@@ -3,6 +3,79 @@
 namespace fizmo {
 namespace math {
 
+namespace fmdetail {
+
+BigUInt fm_pow2_mod(std::uint64_t k, const BigUInt& m) {
+    BigUInt r = BigUInt::one() % m;
+    BigUInt b = BigUInt(std::uint64_t(2)) % m;
+    while (k != 0) {
+        if ((k & 1u) != 0) r = (r * b) % m;
+        b = (b * b) % m;
+        k >>= 1;
+    }
+    return r;
+}
+
+BigFloat fm_mode(const BigFloat& x, const BigFloat& y, fm_kind kind) {
+    const bool xn = x.signbit();
+    const bool yn = y.signbit();
+    BigUInt Y;
+    BigUInt R;
+    std::int64_t e = 0;
+    bool odd = false;
+    if (BigFloat::compare(x.abs(), y.abs()) == BigFloat::ordering::less) {
+        const std::int64_t ex = x.exponent();
+        const std::int64_t ey = y.exponent();
+        e = ex < ey ? ex : ey;
+        R = x.significand() << static_cast<std::size_t>(ex - e);
+        Y = y.significand() << static_cast<std::size_t>(ey - e);
+    } else {
+        const std::int64_t ex = x.exponent();
+        const std::int64_t ey = y.exponent();
+        BigUInt R2;
+        if (ex >= ey) {
+            Y = y.significand();
+            const BigUInt Y2 = Y << 1;
+            const std::uint64_t k = static_cast<std::uint64_t>(ex) - static_cast<std::uint64_t>(ey);
+            if (k <= 4096) R2 = (x.significand() << static_cast<std::size_t>(k)) % Y2;
+            else           R2 = ((x.significand() % Y2) * fm_pow2_mod(k, Y2)) % Y2;
+            e = ey;
+        } else {
+            Y = y.significand() << static_cast<std::size_t>(ey - ex);
+            R2 = x.significand() % (Y << 1);
+            e = ex;
+        }
+        if (R2 >= Y) {
+            odd = true;
+            R2 = R2 - Y;
+        }
+        R = std::move(R2);
+    }
+    if (R.is_zero()) return BigFloat::zero(kind == fm_kind::euclid_v ? false : (kind == fm_kind::floor_v ? yn : xn));
+    bool neg = xn;
+    switch (kind) {
+        case fm_kind::trunc_v:
+            break;
+        case fm_kind::floor_v:
+            if (xn != yn) { R = Y - R; neg = yn; }
+            break;
+        case fm_kind::euclid_v:
+            if (xn) R = Y - R;
+            neg = false;
+            break;
+        case fm_kind::nearest_v: {
+            const BigUInt twice = R << 1;
+            const bool up = (twice >= Y) && !(twice == Y && !odd);
+            if (up) { R = Y - R; neg = !xn; }
+            if (R.is_zero()) return BigFloat::zero(xn);
+            break;
+        }
+    }
+    return BigFloat(std::move(R), neg, e);
+}
+
+} // namespace fmdetail
+
 BigFloat fmod(const BigFloat& x, const BigFloat& y) {
     if (x.is_nan() || y.is_nan()) return BigFloat::nan();
     if (x.is_undefined() || y.is_undefined()) return BigFloat::undefined();
@@ -10,14 +83,7 @@ BigFloat fmod(const BigFloat& x, const BigFloat& y) {
     if (y.is_zero()) return BigFloat::undefined();
     if (x.is_infinite()) return BigFloat::undefined();
     if (x.is_zero() || y.is_infinite()) return x;
-    const BigFloatContext ctx = BigFloatContext::current();
-    const std::size_t guard = ctx.precision < 64 ? 64 : ctx.precision;
-    ScopedContext extended(ctx.extended(guard));
-    const BigFloat q = x / y;
-    const BigInt qi = q.get_integer_part();
-    if (qi.is_unordered()) return BigFloat::undefined();
-    const BigFloat tq(qi);
-    return x - tq * y;
+    return fmdetail::fm_mode(x, y, fmdetail::fm_kind::trunc_v);
 }
 
 BigUInt gcd(const BigUInt& a, const BigUInt& b) {

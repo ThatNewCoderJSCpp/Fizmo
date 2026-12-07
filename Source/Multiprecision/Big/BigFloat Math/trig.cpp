@@ -4,36 +4,62 @@ namespace fizmo {
 namespace math {
 namespace detail {
 
+std::uint64_t tg_d_sp(std::uint64_t i)  { return (4 * i - 2) * (4 * i - 1) * (4 * i) * (4 * i + 1); }
+std::uint64_t tg_d_sq(std::uint64_t i)  { return (4 * i) * (4 * i + 1) * (4 * i + 2) * (4 * i + 3); }
+std::uint64_t tg_d_cp(std::uint64_t i)  { return (4 * i - 3) * (4 * i - 2) * (4 * i - 1) * (4 * i); }
+std::uint64_t tg_d_cq(std::uint64_t i)  { return (4 * i - 1) * (4 * i) * (4 * i + 1) * (4 * i + 2); }
+
+void tg_sincos_fx(const BigUInt& R, std::size_t N, BigUInt& S, BigUInt& C) {
+    const std::size_t sp = fx_reduce_steps(N) / 2 + 1;
+    const std::size_t nw = N + sp + 8;
+    BigUInt y = R;
+    y.shift_left_mutable(nw - N - sp);
+    const BigUInt u  = fx_mul(y, y, nw);
+    const BigUInt w  = fx_mul(u, u, nw);
+    const double  lw = w.is_zero() ? -static_cast<double>(nw) : static_cast<double>(w.bit_length()) - static_cast<double>(nw);
+    const std::size_t T = fx_series_terms(lw, nw, tg_d_sp) + 1;
+    std::size_t m = static_cast<std::size_t>(std::sqrt(static_cast<double>(4 * T)));
+    if (m < 2) m = 2;
+    const std::vector<BigUInt> pw = fx_powers(w, nw, m);
+    BigUInt sp_ = fx_series(pw, nw, T, tg_d_sp);
+    BigUInt sq  = fx_series(pw, nw, T, tg_d_sq);
+    sq.div_small_mutable(6);
+    sq = fx_mul(sq, u, nw);
+    sp_.sub_mutable(sq);
+    S = fx_mul(sp_, y, nw);
+    BigUInt cp = fx_series(pw, nw, T, tg_d_cp);
+    BigUInt cq = fx_series(pw, nw, T, tg_d_cq);
+    cq.shift_right_mutable(1);
+    cq = fx_mul(cq, u, nw);
+    cp.sub_mutable(cq);
+    C = std::move(cp);
+    BigUInt one = BigUInt::one();
+    one.shift_left_mutable(nw);
+    for (std::size_t i = 0; i < sp; ++i) {
+        BigUInt ns = fx_mul(S, C, nw);
+        ns.shift_left_mutable(1);
+        BigUInt ss = fx_mul(S, S, nw);
+        ss.shift_left_mutable(1);
+        C = one;
+        C.sub_mutable(ss);
+        S = std::move(ns);
+    }
+    S.shift_right_mutable(nw - N);
+    C.shift_right_mutable(nw - N);
+}
+
 void tg_sincos_small(const BigFloat& r, const BigFloatContext& wc, BigFloat& s, BigFloat& c) {
     if (r.is_zero()) { s = BigFloat::zero(r.signbit()); c = BigFloat::one(); return; }
-    const std::size_t p      = wc.precision;
-    const std::size_t splits = tg_splits(p);
-    const BigFloat    u      = r.scaled_pow2(-static_cast<std::int64_t>(splits));
-    const std::int64_t eu    = u.get_exp_base2();
-    const BigFloat    u2     = BigFloat::mul(u, u, wc);
-    BigFloat term = u;
-    BigFloat sum  = u;
-
-    for (std::uint64_t n = 1; ; ++n) {
-        term = BigFloat::mul(term, u2, wc);
-        term = BigFloat::div(term, BigFloat((2 * n) * (2 * n + 1)), wc);
-        term.negate_mutable();
-        sum = BigFloat::add(sum, term, wc);
-        if (term.is_zero()) break;
-        if (term.get_exp_base2() < eu - static_cast<std::int64_t>(p + 8)) break;
-        if (n > p + 64) break;
+    const std::size_t p = wc.precision;
+    const std::size_t N = p + 16;
+    BigUInt R;
+    if (!to_fixed_floor(r.abs(), N, R) || R.bit_length() > N + 1) {
+        s = BigFloat::undefined(); c = BigFloat::undefined(); return;
     }
-
-    s = sum;
-    BigFloat t = BigFloat::mul(s, s, wc);
-    c = math::sqrt(BigFloat::sub(BigFloat::one(), t, wc), wc);
-
-    for (std::size_t i = 0; i < splits; ++i) {
-        BigFloat ns = BigFloat::mul(s, c, wc).scaled_pow2(1);          
-        BigFloat ss = BigFloat::mul(s, s, wc).scaled_pow2(1);
-        c = BigFloat::sub(BigFloat::one(), ss, wc);                    
-        s = ns;
-    }
+    BigUInt S, C;
+    tg_sincos_fx(R, N, S, C);
+    s = BigFloat(std::move(S), r.signbit(), -static_cast<std::int64_t>(N)).rounded(wc);
+    c = BigFloat(std::move(C), false, -static_cast<std::int64_t>(N)).rounded(wc);
 }
 
 bool tg_sincos_raw(const BigFloat& x, std::size_t want, BigFloat& sx, BigFloat& cx) {

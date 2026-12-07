@@ -43,6 +43,10 @@ struct jc_trip {
 
 bool jc_newton(const BF& ua, const BF& m, std::size_t want, BF& phi, double& lphi);
 
+bool jc_newton_iter(const BF& ua, const BF& m, std::size_t want, BF& phi, double& lphi);
+
+bool jc_agm(const BF& ua, const BF& m, std::size_t want, BF& phi, double& lphi);
+
 void jc_derive(jc_trip& t, const BF& m, std::size_t want);
 
 bool jc_triple(const BF& u, const BF& m, std::size_t want, jc_trip& t);

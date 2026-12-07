@@ -28,6 +28,10 @@ inline BigFloat iv_half() { return BigFloat(BigUInt::one(), false, -1); }
 
 BigFloat atan_core(const BigFloat& u0, const BigFloatContext& wc, std::size_t& lost);
 
+BigFloat atan_core_halving(const BigFloat& u0, const BigFloatContext& wc, std::size_t& lost);
+
+BigUInt atan_fx(const BigUInt& X, std::size_t N);
+
 BigFloat atan_raw(const BigFloat& x, const BigFloatContext& wc, std::size_t& lost);
 
 enum class iv_sel : std::uint8_t { asin_v, acos_v, atan_v, acot_v, asec_v, acsc_v };

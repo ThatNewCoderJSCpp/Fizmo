@@ -15,6 +15,28 @@ double dl_power_sum_bound(std::uint64_t n, double sd) {
     return 1.01 * (1.0 + (std::pow(nd, 1.0 - sd) - 1.0) / (1.0 - sd));
 }
 
+zt_val dl_beta_em(const BigFloat& s, std::size_t want) {
+    const double sd = ztdetail::zt_to_double(s);
+    if (!(sd >= 0.5) || sd > 1.0e6 || BigFloat::compare(s, BigFloat::one()) == BigFloat::ordering::equal) return zt_val{BigFloat::undefined(), 0.0};
+    const std::size_t     w  = want + 32 + ztdetail::zt_bitlen(want);
+    const BigFloatContext wc(w, RoundingMode::nearest_even);
+    const std::uint64_t   K  = ztdetail::zt_em_terms(w, sd);
+    const std::uint64_t   M  = 4 * K + 3;
+    if (M >= (std::uint64_t(1) << 22)) return zt_val{BigFloat::undefined(), 0.0};
+    const BigFloat              om = ztdetail::zt_one_minus(s);
+    const std::vector<BigFloat> pw = ztdetail::zt_powers(s, M, wc);
+    BigFloat S = BigFloat::zero();
+    for (std::uint64_t m = 0; m < K; ++m) S = BigFloat::add(S, BigFloat::sub(pw[4 * m + 1], pw[4 * m + 3], wc), wc);
+    const BigFloat Na = BigFloat::add(BigFloat(K), BigFloat::one().scaled_pow2(-2), wc);
+    const BigFloat Nc = BigFloat::add(BigFloat(K), BigFloat(static_cast<std::uint64_t>(3)).scaled_pow2(-2), wc);
+    BigFloat      ta, tc;
+    std::uint64_t ja = 0, jc = 0;
+    if (!ztdetail::zt_em_tail(s, om, Na, pw[4 * K + 1], w, ta, ja)) return zt_val{BigFloat::undefined(), 0.0};
+    if (!ztdetail::zt_em_tail(s, om, Nc, pw[4 * K + 3], w, tc, jc)) return zt_val{BigFloat::undefined(), 0.0};
+    S = BigFloat::add(S, BigFloat::sub(ta, tc, wc), wc);
+    return zt_val{S.rounded(BigFloatContext(want, RoundingMode::nearest_even)), 2.0};
+}
+
 zt_val dl_alt(const BigFloat& s, bool odd, std::size_t want) {
     const BigFloatContext wc(want, RoundingMode::nearest_even);
     const double          sd = ztdetail::zt_to_double(s);
@@ -46,6 +68,19 @@ zt_val dl_alt(const BigFloat& s, bool odd, std::size_t want) {
         return zt_val{BigFloat(A).scaled_pow2(-F).rounded(wc), dl_lost(2.0 + 4.0 * ce)};
     }
 
+    if (odd && want >= ztdetail::zt_em_min_bits) {
+        const zt_val b = dl_beta_em(s, want);
+        if (b.v.is_finite()) return b;
+    }
+    if (!odd && want >= ztdetail::zt_em_min_bits && sd >= 0.5 && sd * 1.0 < static_cast<double>(want) && BigFloat::compare(s, BigFloat::one()) != BigFloat::ordering::equal) {
+        const BigFloat om = ztdetail::zt_one_minus(s);
+        const zt_val   z  = ztdetail::zt_em(s, om, want + 8);
+        if (z.v.is_finite()) {
+            const BigFloatContext xc(want + 8, RoundingMode::nearest_even);
+            const BigFloat f = -expm1(BigFloat::mul(om, multiprecision::constants::ln2(xc), xc), xc);
+            return zt_val{BigFloat::mul(f, z.v, wc), dl_lost(std::exp2(z.lost) / 256.0 + 3.0)};
+        }
+    }
     const std::uint64_t         M  = odd ? 2 * n - 1 : n;
     const std::vector<BigFloat> pw = ztdetail::zt_powers(s, M, wc);
     BigUInt c  = BigUInt::one();

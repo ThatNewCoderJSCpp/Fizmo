@@ -549,6 +549,12 @@ bool log(const W& x, W& out) noexcept {
 
 template <class W>
 bool atan(const W& x, W& out) noexcept {
+    if (std::fabs(x.lead()) > 1.0) {
+        W t;
+        if (!atan(W(1.0) / x, t)) return false;
+        out = x.lead() > 0.0 ? konst<W>(c_half_pi()) - t : -konst<W>(c_half_pi()) - t;
+        return true;
+    }
     int steps = wt<W>::newton;
     W y;
     if constexpr (std::is_same<W, qd>::value) {

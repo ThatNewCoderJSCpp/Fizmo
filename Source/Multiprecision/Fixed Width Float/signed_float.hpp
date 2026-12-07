@@ -12,11 +12,29 @@
 namespace fizmo {
 namespace multiprecision {
 
+template <class F>
+class cached_reciprocal {
+public:
+    cached_reciprocal() noexcept : m_d() {}
+    explicit cached_reciprocal(const F& d) noexcept : m_d(d) {}
+
+    const F& divisor() const noexcept { return m_d; }
+    F divide(const F& a) const noexcept { return a / m_d; }
+    void reset(const F& d) noexcept { m_d = d; }
+
+    friend F operator/(const F& a, const cached_reciprocal& r) noexcept { return r.divide(a); }
+    friend F& operator/=(F& a, const cached_reciprocal& r) noexcept { return a = r.divide(a); }
+
+private:
+    F m_d;
+};
+
 template <std::size_t TotalBits, std::size_t MantissaBits>
 class floatmp<TotalBits, MantissaBits, sign::is_signed> {
     static_assert(MantissaBits >= 1 && MantissaBits + 2 <= TotalBits, "need at least 1 mantissa bit and at least 2 exponent bits");
 
     template <std::size_t, std::size_t, sign> friend class floatmp;
+    template <class> friend class cached_reciprocal;
 
 public:
     using store_t  = integer<TotalBits,     sign::is_unsigned>; 
@@ -70,6 +88,36 @@ private:
     }
     using small_t = fdetail::small_ops<(small_fast ? TotalBits : 32), (small_fast ? MantissaBits : 23)>;
 
+    struct recip_none {};
+    using recip_state = typename std::conditional<wide_fast, typename wide_k::recip, recip_none>::type;
+
+    static void recip_prepare(const floatmp& d, recip_state& st) noexcept {
+        if constexpr (wide_fast) {
+            std::uint64_t b[limb_count];
+            d.store_limbs(b);
+            if (wide_k::finite_nonzero(b)) wide_k::recip_init(b, st);
+            else st.ok = false;
+        } else {
+            (void)d; (void)st;
+        }
+    }
+
+    static floatmp recip_divide(const floatmp& a, const floatmp& d, const recip_state& st) noexcept {
+        if constexpr (wide_fast) {
+            if (st.ok && wide_runtime()) {
+                std::uint64_t x[limb_count], r[limb_count];
+                a.store_limbs(x);
+                if (wide_k::finite_nonzero(x)) {
+                    typename wide_k::kind k = wide_k::kind::zero;
+                    if (wide_k::div_recip(x, st, r, k)) return from_wide_kind(a.m_is_negative != d.m_is_negative, k, r);
+                }
+            }
+        } else {
+            (void)st;
+        }
+        return a / d;
+    }
+
     OPTIONAL_CPP14_CONSTEXPR std::uint64_t raw_bits() const noexcept { return m_data.get_lowest_bits(); }
 
     static OPTIONAL_CPP14_CONSTEXPR floatmp from_small(fdetail::sf_value v) noexcept {
@@ -114,7 +162,21 @@ public:
     template <typename T, typename = typename std::enable_if<std::is_integral<T>::value>::type>
     OPTIONAL_CPP14_CONSTEXPR floatmp(T i) noexcept : m_is_negative(false), m_data() {
         if (i == T(0)) return;
-        *this = from_unsigned_int(store_t(fdetail::abs_u64(i)));
+        if constexpr (wide_fast) {
+            if (wide_runtime()) {
+                std::uint64_t r[limb_count];
+                *this = from_wide_kind(false, wide_k::from_u64(fdetail::abs_u64(i), r), r);
+                set_sign(i);
+                return;
+            }
+        }
+        if constexpr (small_fast) {
+            std::uint64_t mag = fdetail::abs_u64(i);
+            if constexpr (TotalBits < 64) mag &= (std::uint64_t(1) << TotalBits) - 1u;
+            *this = from_small(small_t::pack(false, mag, 0, false));
+        } else {
+            *this = from_unsigned_int(store_t(fdetail::abs_u64(i)));
+        }
         set_sign(i);   
     }
 
@@ -323,7 +385,14 @@ public:
 
     OPTIONAL_CPP14_CONSTEXPR bool operator<(const floatmp& o) const noexcept {
         if constexpr (small_fast) return small_t::less(m_is_negative, raw_bits(), o.m_is_negative, o.raw_bits());
-        else return (is_unordered() || o.is_unordered()) ? false
+        if constexpr (wide_fast) {
+            if (wide_runtime()) {
+                std::uint64_t a[limb_count], b[limb_count];
+                store_limbs(a); o.store_limbs(b);
+                if (wide_k::ordered_finite(a) && wide_k::ordered_finite(b)) return wide_k::less_finite(m_is_negative, a, o.m_is_negative, b);
+            }
+        }
+        return (is_unordered() || o.is_unordered()) ? false
              : is_negative_infinity()                                         ? !o.is_negative_infinity()
              : o.is_positive_infinity()                                       ? !is_positive_infinity()
              : (is_positive_infinity() || o.is_negative_infinity())           ? false
@@ -333,14 +402,38 @@ public:
     }
 
     OPTIONAL_CPP14_CONSTEXPR bool operator<=(const floatmp& o) const noexcept {
+        if constexpr (small_fast) return small_t::less_equal(m_is_negative, raw_bits(), o.m_is_negative, o.raw_bits());
+        if constexpr (wide_fast) {
+            if (wide_runtime()) {
+                std::uint64_t a[limb_count], b[limb_count];
+                store_limbs(a); o.store_limbs(b);
+                if (wide_k::ordered_finite(a) && wide_k::ordered_finite(b)) return wide_k::less_equal_finite(m_is_negative, a, o.m_is_negative, b);
+            }
+        }
         return (is_unordered() || o.is_unordered()) ? false : (*this < o || *this == o);
     }
 
     OPTIONAL_CPP14_CONSTEXPR bool operator>(const floatmp& o)  const noexcept {
+        if constexpr (small_fast) return small_t::less(o.m_is_negative, o.raw_bits(), m_is_negative, raw_bits());
+        if constexpr (wide_fast) {
+            if (wide_runtime()) {
+                std::uint64_t a[limb_count], b[limb_count];
+                store_limbs(a); o.store_limbs(b);
+                if (wide_k::ordered_finite(a) && wide_k::ordered_finite(b)) return wide_k::less_finite(o.m_is_negative, b, m_is_negative, a);
+            }
+        }
         return (is_unordered() || o.is_unordered()) ? false : !(*this <= o);
     }
 
     OPTIONAL_CPP14_CONSTEXPR bool operator>=(const floatmp& o) const noexcept {
+        if constexpr (small_fast) return small_t::less_equal(o.m_is_negative, o.raw_bits(), m_is_negative, raw_bits());
+        if constexpr (wide_fast) {
+            if (wide_runtime()) {
+                std::uint64_t a[limb_count], b[limb_count];
+                store_limbs(a); o.store_limbs(b);
+                if (wide_k::ordered_finite(a) && wide_k::ordered_finite(b)) return wide_k::less_equal_finite(o.m_is_negative, b, m_is_negative, a);
+            }
+        }
         return (is_unordered() || o.is_unordered()) ? false : !(*this < o);
     }
 
@@ -382,7 +475,7 @@ public:
                 store_limbs(a); o.store_limbs(b);
                 if (wide_k::finite_nonzero(a) && wide_k::finite_nonzero(b)) {
                     bool sr = false;
-                    const auto k = wide_k::add(m_is_negative, a, o.m_is_negative, b, sr, r);
+                    const auto k = wide_k::add_fast(m_is_negative, a, o.m_is_negative, b, sr, r);
                     return from_wide_kind(sr, k, r);
                 }
             }
@@ -399,7 +492,7 @@ public:
                 store_limbs(a); o.store_limbs(b);
                 if (wide_k::finite_nonzero(a) && wide_k::finite_nonzero(b)) {
                     bool sr = false;
-                    const auto k = wide_k::add(m_is_negative, a, !o.m_is_negative, b, sr, r);
+                    const auto k = wide_k::add_fast(m_is_negative, a, !o.m_is_negative, b, sr, r);
                     return from_wide_kind(sr, k, r);
                 }
             }
@@ -416,7 +509,7 @@ public:
                 store_limbs(a); o.store_limbs(b);
                 if (wide_k::finite_nonzero(a) && wide_k::finite_nonzero(b)) {
                     const bool sr = m_is_negative != o.m_is_negative;
-                    return from_wide_kind(sr, wide_k::mul(a, b, r), r);
+                    return from_wide_kind(sr, wide_k::mul_fast(a, b, r), r);
                 }
             }
         }
@@ -435,7 +528,7 @@ public:
                 store_limbs(a); o.store_limbs(b);
                 if (wide_k::finite_nonzero(a) && wide_k::finite_nonzero(b)) {
                     const bool sr = m_is_negative != o.m_is_negative;
-                    return from_wide_kind(sr, wide_k::div(a, b, r), r);
+                    return from_wide_kind(sr, wide_k::div_fast(a, b, r), r);
                 }
             }
         }
@@ -764,6 +857,8 @@ private:
 private:
     void construct_from_significand(std::uint64_t sig, long long exp2) noexcept {
         if (sig == 0) { *this = zero(m_is_negative); return; }
+        if constexpr (small_fast) { *this = from_small(small_t::pack(m_is_negative, sig, exp2, false)); return; }
+        if constexpr (wide_fast) { std::uint64_t r[limb_count]; *this = from_wide_kind(m_is_negative, wide_k::from_significand(sig, exp2, r), r); return; }
         bool sticky = false;
         long long bits = 0;
         for (std::uint64_t t = sig; t; t >>= 1) ++bits;
@@ -905,6 +1000,26 @@ constexpr typename floatmp<TB, MB, sign::is_signed>::sstore_t floatmp<TB, MB, si
 
 template <std::size_t TB, std::size_t MB>
 constexpr typename floatmp<TB, MB, sign::is_signed>::sstore_t floatmp<TB, MB, sign::is_signed>::min_exponent;
+
+template <std::size_t TB, std::size_t MB>
+class cached_reciprocal<floatmp<TB, MB, sign::is_signed>> {
+    using F = floatmp<TB, MB, sign::is_signed>;
+
+public:
+    cached_reciprocal() noexcept : m_d(), m_state() { F::recip_prepare(m_d, m_state); }
+    explicit cached_reciprocal(const F& d) noexcept : m_d(d), m_state() { F::recip_prepare(m_d, m_state); }
+
+    const F& divisor() const noexcept { return m_d; }
+    F divide(const F& a) const noexcept { return F::recip_divide(a, m_d, m_state); }
+    void reset(const F& d) noexcept { m_d = d; F::recip_prepare(m_d, m_state); }
+
+    friend F operator/(const F& a, const cached_reciprocal& r) noexcept { return r.divide(a); }
+    friend F& operator/=(F& a, const cached_reciprocal& r) noexcept { return a = r.divide(a); }
+
+private:
+    F m_d;
+    typename F::recip_state m_state;
+};
 
 } // namespace multiprecision
 } // namespace fizmo

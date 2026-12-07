@@ -8,6 +8,13 @@
 #include <intrin.h>
 #endif // _MSC_VER
 
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+#include <x86intrin.h>
+#define FIZMO_LIMB_ADDCARRY 1
+#elif defined(_MSC_VER) && defined(_M_X64)
+#define FIZMO_LIMB_ADDCARRY 1
+#endif
+
 #if !defined(FIZMO_MUL_THRESHOLDS_RUNTIME) && defined(__has_include)
 #if __has_include(<fizmo_mul_tuning.hpp>)
 #include <fizmo_mul_tuning.hpp>
@@ -60,6 +67,12 @@ inline void mul_wide64(std::uint64_t a, std::uint64_t b, std::uint64_t& hi, std:
 #ifndef FIZMO_MUL_NTT_THRESHOLD
 #define FIZMO_MUL_NTT_THRESHOLD       3825
 #endif
+#ifndef FIZMO_SQR_KARATSUBA_THRESHOLD
+#define FIZMO_SQR_KARATSUBA_THRESHOLD   40
+#endif
+#ifndef FIZMO_SQR_TOOM3_THRESHOLD
+#define FIZMO_SQR_TOOM3_THRESHOLD      200
+#endif
 
 #if defined(FIZMO_MUL_THRESHOLDS_RUNTIME)
 struct mul_threshold {
@@ -67,6 +80,8 @@ struct mul_threshold {
     static inline std::size_t toom3     = FIZMO_MUL_TOOM3_THRESHOLD;
     static inline std::size_t toom4     = FIZMO_MUL_TOOM4_THRESHOLD;
     static inline std::size_t ntt       = FIZMO_MUL_NTT_THRESHOLD;
+    static inline std::size_t sqr_karatsuba = FIZMO_SQR_KARATSUBA_THRESHOLD;
+    static inline std::size_t sqr_toom3     = FIZMO_SQR_TOOM3_THRESHOLD;
 };
 #else
 struct mul_threshold {
@@ -74,11 +89,25 @@ struct mul_threshold {
     static constexpr std::size_t toom3     = FIZMO_MUL_TOOM3_THRESHOLD;
     static constexpr std::size_t toom4     = FIZMO_MUL_TOOM4_THRESHOLD;
     static constexpr std::size_t ntt       = FIZMO_MUL_NTT_THRESHOLD;
+    static constexpr std::size_t sqr_karatsuba = FIZMO_SQR_KARATSUBA_THRESHOLD;
+    static constexpr std::size_t sqr_toom3     = FIZMO_SQR_TOOM3_THRESHOLD;
 };
 #endif
 
 inline void        mul_n(std::uint64_t* rp, const std::uint64_t* ap, const std::uint64_t* bp, std::size_t n, std::uint64_t* ws);
 inline std::size_t mul_n_scratch(std::size_t n);
+inline void        sqr_n(std::uint64_t* rp, const std::uint64_t* ap, std::size_t n, std::uint64_t* ws);
+inline std::size_t sqr_n_scratch(std::size_t n);
+inline void        sqr_karatsuba(std::uint64_t* rp, const std::uint64_t* ap, std::size_t n, std::uint64_t* ws);
+
+inline std::size_t sqr_toom3_cut() noexcept {
+    return (mul_threshold::sqr_toom3 > mul_threshold::toom3) ? mul_threshold::sqr_toom3 : mul_threshold::toom3;
+}
+
+inline void mul_or_sqr(std::uint64_t* rp, const std::uint64_t* ap, const std::uint64_t* bp, std::size_t n, std::uint64_t* ws, bool sq) {
+    if (sq) sqr_n(rp, ap, n, ws);
+    else    mul_n(rp, ap, bp, n, ws);
+}
 
 inline std::size_t max_size(std::size_t a, std::size_t b) noexcept { return (a > b) ? a : b; }
 
@@ -103,6 +132,27 @@ inline int cmp_limbs(const std::uint64_t* a, const std::uint64_t* b, std::size_t
 }
 
 inline std::uint64_t add_n(std::uint64_t* rp, const std::uint64_t* ap, const std::uint64_t* bp, std::size_t n) noexcept {
+#if defined(FIZMO_LIMB_ADDCARRY)
+    unsigned char c = 0;
+    std::size_t   i = 0;
+
+    for (; i + 4 <= n; i += 4) {
+        unsigned long long r0, r1, r2, r3;
+        c = _addcarry_u64(c, ap[i],     bp[i],     &r0);
+        c = _addcarry_u64(c, ap[i + 1], bp[i + 1], &r1);
+        c = _addcarry_u64(c, ap[i + 2], bp[i + 2], &r2);
+        c = _addcarry_u64(c, ap[i + 3], bp[i + 3], &r3);
+        rp[i] = r0; rp[i + 1] = r1; rp[i + 2] = r2; rp[i + 3] = r3;
+    }
+
+    for (; i < n; ++i) {
+        unsigned long long r0;
+        c = _addcarry_u64(c, ap[i], bp[i], &r0);
+        rp[i] = r0;
+    }
+
+    return c;
+#else
     std::uint64_t carry = 0;
 
     for (std::size_t i = 0; i < n; ++i) {
@@ -117,9 +167,31 @@ inline std::uint64_t add_n(std::uint64_t* rp, const std::uint64_t* ap, const std
     }
 
     return carry;
+#endif
 }
 
 inline std::uint64_t sub_n(std::uint64_t* rp, const std::uint64_t* ap, const std::uint64_t* bp, std::size_t n) noexcept {
+#if defined(FIZMO_LIMB_ADDCARRY)
+    unsigned char c = 0;
+    std::size_t   i = 0;
+
+    for (; i + 4 <= n; i += 4) {
+        unsigned long long r0, r1, r2, r3;
+        c = _subborrow_u64(c, ap[i],     bp[i],     &r0);
+        c = _subborrow_u64(c, ap[i + 1], bp[i + 1], &r1);
+        c = _subborrow_u64(c, ap[i + 2], bp[i + 2], &r2);
+        c = _subborrow_u64(c, ap[i + 3], bp[i + 3], &r3);
+        rp[i] = r0; rp[i + 1] = r1; rp[i + 2] = r2; rp[i + 3] = r3;
+    }
+
+    for (; i < n; ++i) {
+        unsigned long long r0;
+        c = _subborrow_u64(c, ap[i], bp[i], &r0);
+        rp[i] = r0;
+    }
+
+    return c;
+#else
     std::uint64_t borrow = 0;
 
     for (std::size_t i = 0; i < n; ++i) {
@@ -134,6 +206,7 @@ inline std::uint64_t sub_n(std::uint64_t* rp, const std::uint64_t* ap, const std
     }
 
     return borrow;
+#endif
 }
 
 inline std::uint64_t add_1(std::uint64_t* rp, const std::uint64_t* ap, std::size_t n, std::uint64_t b) noexcept {
@@ -203,6 +276,17 @@ inline unsigned bitlen64(std::uint64_t x) noexcept {
 }
 
 inline std::uint64_t mul_1(std::uint64_t* rp, const std::uint64_t* ap, std::size_t n, std::uint64_t b) noexcept {
+#if defined(__SIZEOF_INT128__)
+    std::uint64_t carry = 0;
+
+    for (std::size_t i = 0; i < n; ++i) {
+        const unsigned __int128 t = static_cast<unsigned __int128>(ap[i]) * b + carry;
+        rp[i] = static_cast<std::uint64_t>(t);
+        carry = static_cast<std::uint64_t>(t >> 64);
+    }
+
+    return carry;
+#else
     std::uint64_t carry = 0;
 
     for (std::size_t i = 0; i < n; ++i) {
@@ -215,9 +299,21 @@ inline std::uint64_t mul_1(std::uint64_t* rp, const std::uint64_t* ap, std::size
     }
 
     return carry;
+#endif
 }
 
 inline std::uint64_t addmul_1(std::uint64_t* rp, const std::uint64_t* ap, std::size_t n, std::uint64_t b) noexcept {
+#if defined(__SIZEOF_INT128__)
+    std::uint64_t carry = 0;
+
+    for (std::size_t i = 0; i < n; ++i) {
+        const unsigned __int128 t = static_cast<unsigned __int128>(ap[i]) * b + rp[i] + carry;
+        rp[i] = static_cast<std::uint64_t>(t);
+        carry = static_cast<std::uint64_t>(t >> 64);
+    }
+
+    return carry;
+#else
     std::uint64_t carry = 0;
 
     for (std::size_t i = 0; i < n; ++i) {
@@ -233,9 +329,23 @@ inline std::uint64_t addmul_1(std::uint64_t* rp, const std::uint64_t* ap, std::s
     }
 
     return carry;
+#endif
 }
 
 inline std::uint64_t submul_1(std::uint64_t* rp, const std::uint64_t* ap, std::size_t n, std::uint64_t b) noexcept {
+#if defined(__SIZEOF_INT128__)
+    std::uint64_t borrow = 0;
+
+    for (std::size_t i = 0; i < n; ++i) {
+        const unsigned __int128 t = static_cast<unsigned __int128>(ap[i]) * b + borrow;
+        const std::uint64_t     lo = static_cast<std::uint64_t>(t);
+        const std::uint64_t     r  = rp[i];
+        rp[i]  = r - lo;
+        borrow = static_cast<std::uint64_t>(t >> 64) + ((r < lo) ? 1u : 0u);
+    }
+
+    return borrow;
+#else
     std::uint64_t borrow = 0;
 
     for (std::size_t i = 0; i < n; ++i) {
@@ -250,6 +360,164 @@ inline std::uint64_t submul_1(std::uint64_t* rp, const std::uint64_t* ap, std::s
     }
 
     return borrow;
+#endif
+}
+
+inline void addmul_2(std::uint64_t* rp, const std::uint64_t* ap, std::size_t n, std::uint64_t b0, std::uint64_t b1, std::uint64_t& o0, std::uint64_t& o1) noexcept {
+#if defined(__SIZEOF_INT128__)
+    std::uint64_t c0 = 0, c1 = 0;
+
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::uint64_t     a  = ap[i];
+        const unsigned __int128 t0 = static_cast<unsigned __int128>(a) * b0 + rp[i] + c0;
+        rp[i] = static_cast<std::uint64_t>(t0);
+        const unsigned __int128 t1 = static_cast<unsigned __int128>(a) * b1 + c1 + static_cast<std::uint64_t>(t0 >> 64);
+        c0 = static_cast<std::uint64_t>(t1);
+        c1 = static_cast<std::uint64_t>(t1 >> 64);
+    }
+
+    o0 = c0;
+    o1 = c1;
+#else
+    const std::uint64_t c = addmul_1(rp, ap, n, b0);
+    std::uint64_t       t = 0;
+    const std::uint64_t d = addmul_1(rp + 1, ap, n - 1, b1);
+    std::uint64_t hi, lo;
+    mul_wide64(ap[n - 1], b1, hi, lo);
+    lo += d;
+    hi += (lo < d) ? 1u : 0u;
+    t = lo + c;
+    hi += (t < lo) ? 1u : 0u;
+    o0 = t;
+    o1 = hi;
+#endif
+}
+
+struct small_div {
+    std::uint64_t d  = 1;
+    std::uint64_t dn = std::uint64_t(1) << 63;
+    std::uint64_t di = 0;
+    unsigned      sh = 63;
+};
+
+inline unsigned clz_limb(std::uint64_t x) noexcept {
+#if defined(__GNUC__) || defined(__clang__)
+    return static_cast<unsigned>(__builtin_clzll(x));
+#else
+    unsigned r = 0;
+    while ((x & (std::uint64_t(1) << 63)) == 0) { x <<= 1; ++r; }
+    return r;
+#endif
+}
+
+inline small_div make_small_div(std::uint64_t d) noexcept {
+    small_div s;
+    s.d  = d;
+    s.sh = clz_limb(d);
+    s.dn = d << s.sh;
+#if !defined(FIZMO_NO_ASM_MUL) && (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+    std::uint64_t q, r;
+    __asm__("divq %4" : "=a"(q), "=d"(r) : "a"(~std::uint64_t(0)), "d"(~s.dn), "rm"(s.dn) : "cc");
+    (void)r;
+    s.di = q;
+#elif defined(__SIZEOF_INT128__)
+    s.di = static_cast<std::uint64_t>(((static_cast<unsigned __int128>(~s.dn) << 64) | ~std::uint64_t(0)) / s.dn);
+#else
+    std::uint64_t q = 0, rh = ~s.dn, rl = ~std::uint64_t(0);
+    for (int i = 0; i < 64; ++i) {
+        const std::uint64_t top = rh >> 63;
+        rh = (rh << 1) | (rl >> 63);
+        rl <<= 1;
+        q <<= 1;
+        if (top || rh >= s.dn) { rh -= s.dn; q |= 1u; }
+    }
+    s.di = q;
+#endif
+    return s;
+}
+
+inline std::uint64_t udiv_qrnnd_preinv(std::uint64_t nh, std::uint64_t nl, std::uint64_t dn, std::uint64_t di, std::uint64_t& rem) noexcept {
+#if defined(__SIZEOF_INT128__)
+    unsigned __int128 qq = static_cast<unsigned __int128>(di) * nh;
+    qq += (static_cast<unsigned __int128>(nh + 1) << 64) | nl;
+    std::uint64_t       q1 = static_cast<std::uint64_t>(qq >> 64);
+    const std::uint64_t q0 = static_cast<std::uint64_t>(qq);
+#else
+    std::uint64_t q1, q0;
+    mul_wide64(di, nh, q1, q0);
+    const std::uint64_t t0 = q0 + nl;
+    q1 += nh + 1 + ((t0 < q0) ? 1u : 0u);
+    q0 = t0;
+#endif
+    std::uint64_t r = nl - q1 * dn;
+    if (r > q0) { --q1; r += dn; }
+    if (r >= dn) { ++q1; r -= dn; }
+    rem = r;
+    return q1;
+}
+
+inline std::uint64_t udiv_qrnnd_preinv_flat(std::uint64_t nh, std::uint64_t nl, std::uint64_t dn, std::uint64_t di, std::uint64_t& rem) noexcept {
+#if defined(__SIZEOF_INT128__)
+    unsigned __int128 qq = static_cast<unsigned __int128>(di) * nh;
+    qq += (static_cast<unsigned __int128>(nh + 1) << 64) | nl;
+    std::uint64_t       q1 = static_cast<std::uint64_t>(qq >> 64);
+    const std::uint64_t q0 = static_cast<std::uint64_t>(qq);
+#else
+    std::uint64_t q1, q0;
+    mul_wide64(di, nh, q1, q0);
+    const std::uint64_t t0 = q0 + nl;
+    q1 += nh + 1 + ((t0 < q0) ? 1u : 0u);
+    q0 = t0;
+#endif
+    std::uint64_t       r  = nl - q1 * dn;
+    const std::uint64_t mk = std::uint64_t(0) - static_cast<std::uint64_t>(r > q0);
+    q1 += mk;
+    r  += dn & mk;
+    if (r >= dn) { ++q1; r -= dn; }
+    rem = r;
+    return q1;
+}
+
+inline std::uint64_t divrem_1(std::uint64_t* rp, const std::uint64_t* ap, std::size_t n, const small_div& s) noexcept {
+    if (n == 0) return 0;
+    std::uint64_t r = 0;
+
+    if (s.sh == 0) {
+        for (std::size_t i = n; i > 0; --i) rp[i - 1] = udiv_qrnnd_preinv(r, ap[i - 1], s.dn, s.di, r);
+        return r;
+    }
+
+    const unsigned ls = 64u - s.sh;
+    r = ap[n - 1] >> ls;
+
+    for (std::size_t i = n - 1; i > 0; --i) {
+        const std::uint64_t nl = (ap[i] << s.sh) | (ap[i - 1] >> ls);
+        rp[i] = udiv_qrnnd_preinv(r, nl, s.dn, s.di, r);
+    }
+
+    rp[0] = udiv_qrnnd_preinv(r, ap[0] << s.sh, s.dn, s.di, r);
+    return r >> s.sh;
+}
+
+inline std::uint64_t divrem_1_flat(std::uint64_t* rp, const std::uint64_t* ap, std::size_t n, const small_div& s) noexcept {
+    if (n == 0) return 0;
+    std::uint64_t r = 0;
+
+    if (s.sh == 0) {
+        for (std::size_t i = n; i > 0; --i) rp[i - 1] = udiv_qrnnd_preinv_flat(r, ap[i - 1], s.dn, s.di, r);
+        return r;
+    }
+
+    const unsigned ls = 64u - s.sh;
+    r = ap[n - 1] >> ls;
+
+    for (std::size_t i = n - 1; i > 0; --i) {
+        const std::uint64_t nl = (ap[i] << s.sh) | (ap[i - 1] >> ls);
+        rp[i] = udiv_qrnnd_preinv_flat(r, nl, s.dn, s.di, r);
+    }
+
+    rp[0] = udiv_qrnnd_preinv_flat(r, ap[0] << s.sh, s.dn, s.di, r);
+    return r >> s.sh;
 }
 
 inline std::uint64_t binv64(std::uint64_t d) noexcept {
@@ -298,12 +566,99 @@ inline void mul_2x2(std::uint64_t* rp, const std::uint64_t* ap, const std::uint6
     rp[3] = h3 + d;
 }
 
+inline std::uint64_t mul_1_wide(std::uint64_t* rp, const std::uint64_t* ap, std::size_t n, std::uint64_t b) noexcept {
+    std::uint64_t carry = 0;
+
+    for (std::size_t i = 0; i < n; ++i) {
+        std::uint64_t hi, lo;
+        mul_wide64(ap[i], b, hi, lo);
+        lo += carry;
+        hi += (lo < carry) ? 1u : 0u;
+        rp[i] = lo;
+        carry = hi;
+    }
+
+    return carry;
+}
+
+inline std::uint64_t addmul_1_wide(std::uint64_t* rp, const std::uint64_t* ap, std::size_t n, std::uint64_t b) noexcept {
+    std::uint64_t carry = 0;
+
+    for (std::size_t i = 0; i < n; ++i) {
+        std::uint64_t hi, lo;
+        mul_wide64(ap[i], b, hi, lo);
+        lo += carry;
+        hi += (lo < carry) ? 1u : 0u;
+        const std::uint64_t r = rp[i];
+        lo += r;
+        hi += (lo < r) ? 1u : 0u;
+        rp[i] = lo;
+        carry = hi;
+    }
+
+    return carry;
+}
+
 inline void mul_basecase(std::uint64_t* rp, const std::uint64_t* ap, std::size_t an, const std::uint64_t* bp, std::size_t bn) noexcept {
+    if (an < 7) {
+        rp[an] = mul_1_wide(rp, ap, an, bp[0]);
+        for (std::size_t j = 1; j < bn; ++j) rp[an + j] = addmul_1_wide(rp + j, ap, an, bp[j]);
+        return;
+    }
+
     rp[an] = mul_1(rp, ap, an, bp[0]);
-    for (std::size_t i = 1; i < bn; ++i) rp[an + i] = addmul_1(rp + i, ap, an, bp[i]);
+    std::size_t i = 1;
+
+    if ((bn & 1u) == 0) {
+        rp[an + 1] = addmul_1(rp + 1, ap, an, bp[1]);
+        i = 2;
+    }
+
+    for (; i < bn; i += 2) {
+        std::uint64_t o0, o1;
+        addmul_2(rp + i, ap, an, bp[i], bp[i + 1], o0, o1);
+        rp[an + i]     = o0;
+        rp[an + i + 1] = o1;
+    }
+}
+
+inline void sqr_basecase(std::uint64_t* rp, const std::uint64_t* ap, std::size_t n) noexcept {
+    std::uint64_t hi, lo;
+
+    if (n == 1) {
+        mul_wide64(ap[0], ap[0], hi, lo);
+        rp[0] = lo;
+        rp[1] = hi;
+        return;
+    }
+
+    rp[0] = 0;
+    rp[n] = mul_1(rp + 1, ap + 1, n - 1, ap[0]);
+    for (std::size_t i = 1; i + 1 < n; ++i) rp[n + i] = addmul_1(rp + 2 * i + 1, ap + i + 1, n - i - 1, ap[i]);
+    rp[2 * n - 1] = 0;
+    lshift_limbs(rp, rp, 2 * n, 1);
+    std::uint64_t c = 0;
+
+    for (std::size_t i = 0; i < n; ++i) {
+        mul_wide64(ap[i], ap[i], hi, lo);
+        const std::uint64_t x0 = rp[2 * i];
+        const std::uint64_t s0 = x0 + lo;
+        const std::uint64_t k0 = (s0 < x0) ? 1u : 0u;
+        const std::uint64_t t0 = s0 + c;
+        const std::uint64_t k1 = (t0 < s0) ? 1u : 0u;
+        rp[2 * i] = t0;
+        const std::uint64_t x1 = rp[2 * i + 1];
+        const std::uint64_t s1 = x1 + hi;
+        const std::uint64_t k2 = (s1 < x1) ? 1u : 0u;
+        const std::uint64_t t1 = s1 + k0 + k1;
+        const std::uint64_t k3 = (t1 < s1) ? 1u : 0u;
+        rp[2 * i + 1] = t1;
+        c = k2 + k3;
+    }
 }
 
 inline void mul_karatsuba(std::uint64_t* rp, const std::uint64_t* ap, const std::uint64_t* bp, std::size_t n, std::uint64_t* ws) {
+    if (ap == bp) { sqr_karatsuba(rp, ap, n, ws); return; }
     const std::size_t k  = (n + 1) / 2;
     const std::size_t hs = n - k;
     const std::size_t W  = 2 * k;
@@ -388,11 +743,12 @@ inline void mul_toom3(std::uint64_t* rp, const std::uint64_t* ap, const std::uin
     std::uint64_t* c1   = ws; ws += W;
     std::uint64_t* c2   = ws; ws += W;
     std::uint64_t* c3   = ws; ws += W;
-    mul_n(v0,  ap,  bp,  k, ws); v0[2 * k] = 0; v0[2 * k + 1] = 0;
-    mul_n(v1,  as1, bs1, E, ws);
-    mul_n(vm1, am1, bm1, E, ws);
-    mul_n(v2,  as2, bs2, E, ws);
-    mul_n(vinf, a2, b2,  k, ws); vinf[2 * k] = 0; vinf[2 * k + 1] = 0;
+    const bool sq = (ap == bp);
+    mul_or_sqr(v0,  ap,  bp,  k, ws, sq); v0[2 * k] = 0; v0[2 * k + 1] = 0;
+    mul_or_sqr(v1,  as1, bs1, E, ws, sq);
+    mul_or_sqr(vm1, am1, bm1, E, ws, sq);
+    mul_or_sqr(v2,  as2, bs2, E, ws, sq);
+    mul_or_sqr(vinf, a2, b2,  k, ws, sq); vinf[2 * k] = 0; vinf[2 * k + 1] = 0;
 
     if (sgn == 0) { add_n(te, v1, vm1, W); sub_n(to, v1, vm1, W); }
     else          { sub_n(te, v1, vm1, W); add_n(to, v1, vm1, W); }
@@ -487,13 +843,14 @@ inline void mul_toom4(std::uint64_t* rp, const std::uint64_t* ap, const std::uin
     std::uint64_t* c3   = ws; ws += W;
     std::uint64_t* c4   = ws; ws += W;
     std::uint64_t* c5   = ws; ws += W;
-    mul_n(v0,   ap,  bp,  k, ws); v0[2 * k]   = 0; v0[2 * k + 1]   = 0;
-    mul_n(v1,   as1, bs1, E, ws);
-    mul_n(vm1,  am1, bm1, E, ws);
-    mul_n(v2,   as2, bs2, E, ws);
-    mul_n(vm2,  am2, bm2, E, ws);
-    mul_n(v3,   as3, bs3, E, ws);
-    mul_n(vinf, a3,  b3,  k, ws); vinf[2 * k] = 0; vinf[2 * k + 1] = 0;
+    const bool sq = (ap == bp);
+    mul_or_sqr(v0,   ap,  bp,  k, ws, sq); v0[2 * k]   = 0; v0[2 * k + 1]   = 0;
+    mul_or_sqr(v1,   as1, bs1, E, ws, sq);
+    mul_or_sqr(vm1,  am1, bm1, E, ws, sq);
+    mul_or_sqr(v2,   as2, bs2, E, ws, sq);
+    mul_or_sqr(vm2,  am2, bm2, E, ws, sq);
+    mul_or_sqr(v3,   as3, bs3, E, ws, sq);
+    mul_or_sqr(vinf, a3,  b3,  k, ws, sq); vinf[2 * k] = 0; vinf[2 * k + 1] = 0;
 
     if (sg1 == 0) { add_n(e1, v1, vm1, W); sub_n(o1, v1, vm1, W); }
     else          { sub_n(e1, v1, vm1, W); add_n(o1, v1, vm1, W); }
@@ -539,12 +896,22 @@ inline void mul_toom4(std::uint64_t* rp, const std::uint64_t* ap, const std::uin
     add_at(rp, 2 * n, vinf, 2 * hs, 6 * k);
 }
 
-inline std::size_t mul_n_scratch(std::size_t n) {
+inline std::size_t mul_n_scratch_raw(std::size_t n) {
     if (n < mul_threshold::karatsuba) return 0;
     if (n < mul_threshold::toom3) { const std::size_t k = (n + 1) / 2; return 12 * k +  4 + mul_n_scratch(k); }
     if (n < mul_threshold::toom4) { const std::size_t k = (n + 2) / 3; return 30 * k + 32 + mul_n_scratch(k + 1); }
     const std::size_t k = (n + 3) / 4;
     return 54 * k + 56 + mul_n_scratch(k + 1);
+}
+
+inline std::size_t mul_n_scratch(std::size_t n) {
+    std::size_t m = mul_n_scratch_raw(n);
+    if (n >= mul_threshold::sqr_karatsuba && n < sqr_toom3_cut()) {
+        const std::size_t k = (n + 1) / 2;
+        const std::size_t q = 8 * k + 4 + sqr_n_scratch(k);
+        if (q > m) m = q;
+    }
+    return m;
 }
 
 inline std::size_t toom4_scratch(std::size_t n) {
@@ -563,6 +930,41 @@ inline void mul_n(std::uint64_t* rp, const std::uint64_t* ap, const std::uint64_
     if (n < mul_threshold::toom3) { mul_karatsuba(rp, ap, bp, n, ws); return; }
     if (n < mul_threshold::toom4) { mul_toom3(rp, ap, bp, n, ws);     return; }
     mul_toom4(rp, ap, bp, n, ws);
+}
+
+inline std::size_t sqr_n_scratch(std::size_t n) {
+    if (n < mul_threshold::sqr_karatsuba) return 0;
+    if (n < sqr_toom3_cut()) { const std::size_t k = (n + 1) / 2; return 8 * k + 4 + sqr_n_scratch(k); }
+    return mul_n_scratch(n);
+}
+
+inline void sqr_karatsuba(std::uint64_t* rp, const std::uint64_t* ap, std::size_t n, std::uint64_t* ws) {
+    const std::size_t k  = (n + 1) / 2;
+    const std::size_t hs = n - k;
+    const std::size_t W  = 2 * k;
+    std::uint64_t* a1 = ws; ws += k;
+    std::uint64_t* da = ws; ws += k;
+    std::uint64_t* z1 = ws; ws += W + 2;
+    std::uint64_t* zp = ws; ws += W;
+    copy_pad(a1, ap + k, hs, k);
+    abs_sub_n(da, ap, a1, k);
+    sqr_n(rp, ap, k, ws);
+    sqr_n(rp + W, a1, hs, ws);
+    zero_limbs(rp + W + 2 * hs, 2 * n - W - 2 * hs);
+    sqr_n(zp, da, k, ws);
+    copy_limbs(z1, rp, W);
+    z1[W]     = add_n(z1, z1, rp + W, 2 * hs);
+    if (2 * hs < W) z1[W] = add_1(z1 + 2 * hs, z1 + 2 * hs, W - 2 * hs, z1[W]);
+    z1[W + 1] = 0;
+    z1[W]    -= sub_n(z1, z1, zp, W);
+    add_at(rp, 2 * n, z1, W + 1, k);
+}
+
+inline void sqr_n(std::uint64_t* rp, const std::uint64_t* ap, std::size_t n, std::uint64_t* ws) {
+    if (n < mul_threshold::sqr_karatsuba) { sqr_basecase(rp, ap, n); return; }
+    if (n < sqr_toom3_cut())              { sqr_karatsuba(rp, ap, n, ws); return; }
+    if (n < mul_threshold::toom4) { mul_toom3(rp, ap, ap, n, ws); return; }
+    mul_toom4(rp, ap, ap, n, ws);
 }
 
 inline void mullo_n(std::uint64_t* rp, const std::uint64_t* ap, const std::uint64_t* bp, std::size_t n) noexcept {

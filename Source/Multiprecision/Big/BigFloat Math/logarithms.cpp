@@ -9,6 +9,45 @@ void ln_shift(BigUInt& v, std::int64_t s) {
     else if (s < 0) v.shift_right_mutable(static_cast<std::size_t>(-s));
 }
 
+BigUInt ln_fx_newton(const BigUInt& G, std::size_t N, std::size_t& err_bits) {
+    const std::size_t gl  = G.bit_length();
+    const std::size_t top = gl > 60 ? gl - 60 : 0;
+    BigUInt           gt  = G;
+    gt.shift_right_mutable(top);
+    const double gd = std::ldexp(static_cast<double>(gt.get_lowest_bits()), static_cast<int>(top) - static_cast<int>(N));
+    double       y0 = std::log(gd);
+    if (!(y0 > 0.0)) y0 = 0.0;
+    std::vector<std::size_t> sched;
+    for (std::size_t q = N; ; q = (q + 2) / 3 + 24) {
+        sched.push_back(q);
+        if (q <= 64) break;
+    }
+    std::size_t cur = sched.back();
+    BigUInt     y   = BigUInt(static_cast<std::uint64_t>(std::ldexp(y0, static_cast<int>(cur))));
+    std::size_t e_err = 0;
+    for (std::size_t idx = sched.size(); idx-- > 0;) {
+        const std::size_t n = sched[idx];
+        if (n > cur) y.shift_left_mutable(n - cur);
+        cur = n;
+        BigUInt g = G;
+        g.shift_right_mutable(N - n);
+        const BigUInt e = exp_fx(y, n, e_err);
+        BigUInt den = g;
+        den.add_mutable(e);
+        const bool neg = g < e;
+        BigUInt    num;
+        if (neg) { num = e; num.sub_mutable(g); }
+        else     { num = g; num.sub_mutable(e); }
+        num.shift_left_mutable(n + 1);
+        const BigUInt d = num / den;
+        if (!neg)        y.add_mutable(d);
+        else if (d < y)  y.sub_mutable(d);
+        else             y = BigUInt::zero();
+    }
+    err_bits = e_err + 3;
+    return y;
+}
+
 fixed_approx ln_fixed(const BigFloat& x, std::size_t bits) {
     using multiprecision::constants::bfdetail::unit;
     fixed_approx out;
@@ -26,6 +65,43 @@ fixed_approx ln_fixed(const BigFloat& x, std::size_t bits) {
         if (D.is_zero()) { out.mag = BigUInt::zero(); return out; }   
         const std::size_t Db = D.bit_length();
         t = (Lf + 1 > Db) ? (Lf + 1 - Db) : 0;
+    }
+
+    if (bits >= ln_newton_min_bits && t < 4) {
+        const bool          eneg = E < 0;
+        const std::uint64_t absE = ln_abs_u64(E);
+        const std::size_t   B    = ln_bit_length_u64(absE);
+        const std::size_t   cap  = (BigUInt::max_bits > 512) ? (BigUInt::max_bits - 256) / 2 : 128;
+        std::size_t N = bits + t + ln_bit_length_u64(bits + t + 64) + 8;
+        if (N >= cap) { N = cap; out.capped = true; }
+        BigUInt G = m;
+        ln_shift(G, static_cast<std::int64_t>(N) - static_cast<std::int64_t>(Lf));
+        const BigUInt one = unit(N);
+        const bool    zneg = G < one;
+        if (zneg) {
+            BigUInt q = unit(2 * N);
+            G = q / G;
+        }
+        std::size_t e_err = 0;
+        BigUInt     T     = ln_fx_newton(G, N, e_err);
+        const std::size_t err_bits = e_err + (zneg ? 2 : 0);
+        if (E == 0) {
+            out.mag = std::move(T);
+            out.neg = zneg;
+        } else {
+            const std::size_t S  = N + B;
+            const BigFloat    l2 = multiprecision::constants::ln2(BigFloatContext(S + 4, RoundingMode::nearest_even));
+            BigUInt Q = l2.significand();
+            ln_shift(Q, l2.exponent() + static_cast<std::int64_t>(S));
+            Q = Q * BigUInt(absE);
+            Q.shift_right_mutable(B);
+            if (eneg == zneg) { Q.add_mutable(T); out.mag = std::move(Q); out.neg = eneg; }
+            else if (T < Q)   { Q.sub_mutable(T); out.mag = std::move(Q); out.neg = eneg; }
+            else              { T.sub_mutable(Q); out.mag = std::move(T); out.neg = zneg; }
+        }
+        out.scale    = -static_cast<std::int64_t>(N);
+        out.err_bits = err_bits;
+        return out;
     }
 
     const std::size_t kb = static_cast<std::size_t>(std::sqrt(static_cast<double>(bits) / 20.0));

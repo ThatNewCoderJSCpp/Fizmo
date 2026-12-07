@@ -241,11 +241,52 @@ zt_val sp_en_raw(const BF& x, std::uint64_t n, std::size_t want) {
     }
 
     if (sp_en_asym_ok(hz_l2(x), n, static_cast<double>(want) + 8.0)) return sp_en_asym(x, n, want);
+    if (sp_en_cf_ok(x, want)) {
+        const zt_val c = sp_en_cf(x, n, want);
+        if (c.v.is_finite()) return c;
+    }
     return sp_en_series(x, n, want);
+}
+
+bool sp_en_cf_ok(const BF& x, std::size_t want) {
+    if (!x.is_finite() || x.is_zero() || x.signbit()) return false;
+    const double xd = sp_dbl(x);
+    if (!(xd >= 4.0)) return false;
+    const double pl = static_cast<double>(want) * 0.6931471805599453;
+    const double K  = pl * pl / (16.0 * xd) + 16.0;
+    const double S  = 2.718281828459045 * xd + static_cast<double>(want) / 8.0;
+    const double ws = static_cast<double>(want) + 2.886 * xd;
+    return K * 4.0 * static_cast<double>(want) * static_cast<double>(want) < S * ws * ws;
+}
+
+zt_val sp_en_cf(const BF& x, std::uint64_t n, std::size_t want) {
+    const BFC    wc  = sp_ctx(want + 32);
+    const BF     one = BF::one();
+    const double pl  = static_cast<double>(want) * 0.6931471805599453;
+    const std::uint64_t cap = static_cast<std::uint64_t>(4.0 * pl * pl / (16.0 * sp_dbl(x))) + 4096;
+    BF b = BF::add(x, BF(n), wc);
+    BF c = one.scaled_pow2(static_cast<std::int64_t>(want) + 128);
+    BF d = b.reciprocal(wc);
+    BF h = d;
+    std::uint64_t i = 1;
+    for (; i <= cap; ++i) {
+        const BF an = BF(static_cast<std::int64_t>(i) * static_cast<std::int64_t>(n - 1 + i)).with_sign(true);
+        b = BF::add(b, BF(static_cast<std::uint64_t>(2)), wc);
+        d = BF::add(BF::mul(an, d, wc), b, wc).reciprocal(wc);
+        c = BF::add(b, BF::div(an, c, wc), wc);
+        const BF del = BF::mul(c, d, wc);
+        h = BF::mul(h, del, wc);
+        const BF dm = BF::sub(del, one, wc);
+        if (dm.is_zero() || dm.get_exp_base2() < -static_cast<std::int64_t>(want) - 12) break;
+    }
+    if (i > cap) return zt_val{BF::undefined(), 0.0};
+    const BF v = BF::mul(h, exp(-x, wc), wc);
+    return zt_val{v.rounded(sp_ctx(want)), std::log2(static_cast<double>(i) * 8.0 + 16.0) + 1.0 - 32.0 > 2.0 ? std::log2(static_cast<double>(i) * 8.0 + 16.0) - 30.0 : 3.0};
 }
 
 std::size_t sp_en_guard(const BF& x, std::uint64_t n, std::size_t prec) {
     if (n == 0 || sp_en_asym_ok(hz_l2(x), n, static_cast<double>(prec) + 48.0)) return 32;
+    if (sp_en_cf_ok(x, prec + 32)) return 32;
     return sp_guard(2.886 * sp_dbl(x));
 }
 

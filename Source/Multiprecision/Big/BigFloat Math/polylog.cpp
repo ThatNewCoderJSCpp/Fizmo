@@ -25,6 +25,13 @@ void pl_acc::add(const BigFloat& t, double e, double sw) {
     if (lt > lmax) lmax = lt;
 }
 
+void pl_acc::add_log(const BigFloat& t, double le, double sw) {
+    const double lt = hz_l2(t);
+    err = hz_lsum(err, lt + le);
+    if (sw > 0.0) sens = hz_lsum(sens, lt + std::log2(sw));
+    if (lt > lmax) lmax = lt;
+}
+
 auto pl_acc::finish(const BigFloat& S, const BigFloatContext& wc, double ltail) const -> zt_val {
     const BigFloat v = S.rounded(wc);
     if (v.is_zero() || !v.is_finite()) return zt_val{v, 1.0e9};
@@ -224,24 +231,35 @@ zt_val pl_nonint_mu(const BigFloat& s, const BigFloat& om, const BigFloat& mu, b
     const std::uint64_t kcap = 4 * static_cast<std::uint64_t>(want) + 1000;
     BigFloat      pk = one;
     BigFloat      chi[2];
-    double        crel[2] = {0.0, 0.0};
+    double        lcrel[2] = {0.0, 0.0};
     bool          chain   = false;
     std::uint64_t ka      = 0;
     double        lt_prev = hz_ninf();
     ztdetail::zt_shift shift(s, want);
 
+    std::size_t   pcur = want;
     for (std::uint64_t k = 0; k <= kcap; ++k) {
-        if (k > 0) pk = BigFloat::div(BigFloat::mul(pk, mu, wc), BigFloat(k), wc);
-        const BigFloat sig = hz_xadd(s, BigFloat(k), true);                             
-        const BigFloat oms = hz_xadd(om, BigFloat(k));                                  
+        std::size_t pk_p = want;
+        if (chain) {
+            const double lw = hz_l2(chi[k & 1u]) + hz_l2(pk) + std::log2(am) - std::log2(static_cast<double>(k));
+            const double q  = static_cast<double>(want) + 24.0 - std::max(0.0, acc.lmax - lw);
+            const std::size_t pq = (q < 64.0) ? 64 : (q < static_cast<double>(want) ? static_cast<std::size_t>(q) : want);
+            pcur = std::min(pcur, pq);
+            pk_p = pcur;
+        }
+        const BigFloatContext kc(BigFloatContext::clamp_precision(pk_p + 16), RoundingMode::nearest_even);
+        const double          lku = std::max(0.0, static_cast<double>(want) - static_cast<double>(pk_p) - 16.0);
+        if (k > 0) pk = BigFloat::div(BigFloat::mul(pk, mu, kc), BigFloat(k), kc);
+        const BigFloat sig = hz_xadd(s, BigFloat(k), true);
+        const BigFloat oms = hz_xadd(om, BigFloat(k));
         BigFloat coef;
-        double   ce;
+        double   lce;
 
         if (!chain && BigFloat::compare(sig, half) == BigFloat::ordering::greater) {
             const zt_val c = eta ? dldetail::dl_alt(sig, false, want) : ztdetail::zt_core(sig, oms, want);
             if (!c.v.is_finite()) return c;
             coef = c.v;
-            ce   = std::exp2(c.lost);
+            lce  = c.lost;
         } else {
             const std::size_t par = static_cast<std::size_t>(k & 1u);
 
@@ -252,29 +270,29 @@ zt_val pl_nonint_mu(const BigFloat& s, const BigFloat& om, const BigFloat& mu, b
                 const zt_val c1 = ztdetail::zt_chi_low(hz_xadd(sig, one, true), hz_xadd(oms, one), want);
                 if (!c0.v.is_finite()) return c0;
                 if (!c1.v.is_finite()) return c1;
-                chi[par]      = c0.v;  crel[par]      = std::exp2(c0.lost);
-                chi[par ^ 1u] = c1.v;  crel[par ^ 1u] = std::exp2(c1.lost);
+                chi[par]      = c0.v;  lcrel[par]      = c0.lost;
+                chi[par ^ 1u] = c1.v;  lcrel[par ^ 1u] = c1.lost;
             } else if (k >= ka + 2) {
-                const BigFloat f = BigFloat::mul(hz_xadd(BigFloat(k - 1), s, true), hz_xadd(BigFloat(k), s, true), wc);
-                chi[par]   = -BigFloat::mul(BigFloat::mul(chi[par], f, wc), i4p2, wc);
-                crel[par] += 6.0;
+                const BigFloat f = BigFloat::mul(hz_xadd(BigFloat(k - 1), s, true), hz_xadd(BigFloat(k), s, true), kc);
+                chi[par]   = -BigFloat::mul(BigFloat::mul(chi[par], f, kc), i4p2, kc);
+                lcrel[par] = hz_lsum(lcrel[par], std::log2(6.0) + lku);
             }
 
-            const zt_val z1 = shift.at(k);
+            const zt_val z1 = shift.at(k, pk_p);
             if (!z1.v.is_finite()) return z1;
-            coef = BigFloat::mul(chi[par], z1.v, wc);
-            ce   = crel[par] + std::exp2(z1.lost) + 1.0;
+            coef = BigFloat::mul(chi[par], z1.v, kc);
+            lce  = hz_lsum(hz_lsum(lcrel[par], z1.lost + (lku > 0.0 ? lku + 16.0 : 0.0)), lku);
 
-            if (eta) {                                                                  
-                coef = BigFloat::mul(coef, dldetail::dl_omp2(oms, wc), wc);
-                ce  += dldetail::dl_omp2_units(oms) + 1.0;
+            if (eta) {
+                coef = BigFloat::mul(coef, dldetail::dl_omp2(oms, kc), kc);
+                lce  = hz_lsum(hz_lsum(lce, std::log2(dldetail::dl_omp2_units(oms))), lku);
             }
         }
 
-        BigFloat t = BigFloat::mul(coef, pk, wc);
+        BigFloat t = BigFloat::mul(coef, pk, kc);
         if (eta) t = -t;
         S = BigFloat::add(S, t, ac);
-        acc.add(t, ce + 3.0 * static_cast<double>(k) + 1.0, static_cast<double>(k));
+        acc.add_log(t, hz_lsum(lce, std::log2(3.0 * static_cast<double>(k) + 1.0) + lku), static_cast<double>(k));
         const double lt = hz_l2(t);
 
         if (chain && k >= ka + 1) {                                                      
@@ -321,6 +339,26 @@ zt_val pl_raw_unit(const BigFloat& z, const BigFloat& s, const BigFloat& om, std
         const zt_val r = (lz <= -1.0) ? hzdetail::lp_direct(L, neg, s, one, want) : hzdetail::lp_alt(L, s, one, want);
         if (!r.v.is_finite()) return r;
         return zt_val{BigFloat::mul(z, r.v, wc), std::log2(std::exp2(r.lost) + 1.0)};
+    }
+
+    if (!neg && want >= 512) {
+        const double Ld = ztdetail::zt_to_double(L);
+        if (Ld <= -0.0866) {
+            const std::size_t     w2 = want + 8;
+            const BigFloatContext c2(w2, RoundingMode::nearest_even);
+            const zt_val A = pl_raw_unit(BigFloat::mul(z, z, c2), s, om, w2);
+            if (!A.v.is_finite()) return A;
+            const zt_val B = pl_raw_unit(-z, s, om, w2);
+            if (!B.v.is_finite()) return B;
+            const BigFloat f  = exp(BigFloat::mul(om, multiprecision::constants::ln2(c2), c2), c2);
+            const BigFloat fa = BigFloat::mul(f, A.v, c2);
+            const BigFloat v  = BigFloat::sub(fa, B.v, wc);
+            if (v.is_zero() || !v.is_finite()) return zt_val{v, 1.0e9};
+            const double lv    = hz_l2(v);
+            const double ef    = 4.0 + 3.0 * std::fabs(ztdetail::zt_to_double(s) - 1.0);
+            const double units = std::exp2(hz_l2(fa) - lv - 8.0) * (std::exp2(A.lost) + ef + 1.0) + std::exp2(hz_l2(B.v) - lv - 8.0) * std::exp2(B.lost) + 1.0;
+            return zt_val{v, std::log2(units) + 1.0};
+        }
     }
 
     return pl_nonint_mu(s, om, L, neg, want);
@@ -426,6 +464,7 @@ BigFloat polylog(const BigFloat& z, const BigFloat& s, const BigFloatContext& ct
                 return zt_val{BigFloat::mul(z, r.v, wc), std::log2(std::exp2(r.lost) + 1.0)};
             }
 
+            if (!neg && want >= 512) return pl_raw_unit(z, s, om, want);
             return pl_nonint_mu(s, om, L, neg, want);
         });
     }

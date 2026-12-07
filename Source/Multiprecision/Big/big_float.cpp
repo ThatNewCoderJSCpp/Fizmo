@@ -16,11 +16,6 @@ ScopedContext::ScopedContext(std::size_t prec, RoundingMode rnd) noexcept : m_sa
     BigFloatContext::current() = BigFloatContext(prec, rnd);
 }
 
-std::int64_t BigFloat::add_sat(std::int64_t e, std::int64_t d) noexcept {
-    if (d > 0 && e > std::numeric_limits<std::int64_t>::max() - d) return std::numeric_limits<std::int64_t>::max();
-    if (d < 0 && e < std::numeric_limits<std::int64_t>::min() - d) return std::numeric_limits<std::int64_t>::min();
-    return e + d;
-}
 
 auto BigFloat::set_finite(BigUInt mag, bool neg, std::int64_t exp) -> BigFloat& {
     if (mag.is_undefined()) return *this = undefined();
@@ -47,37 +42,136 @@ auto BigFloat::set_signed(const BigInt& v, std::int64_t exp) -> BigFloat& {
     return set_finite(v.magnitude(), v.is_negative(), exp);
 }
 
+namespace {
+
+std::size_t bf_first_set_from(const BigUInt& m, std::size_t pos) noexcept {
+    const std::uint64_t* d = m.limbs();
+    const std::size_t    n = m.limb_count();
+    std::size_t          i = pos / 64;
+    if (i >= n) return n * 64;
+    std::uint64_t w = d[i] >> (pos % 64);
+    if (w != 0) return pos + static_cast<std::size_t>(__builtin_ctzll(w));
+    for (++i; i < n; ++i) if (d[i] != 0) return i * 64 + static_cast<std::size_t>(__builtin_ctzll(d[i]));
+    return n * 64;
+}
+
+std::size_t bf_first_clear_from(const BigUInt& m, std::size_t pos) noexcept {
+    const std::uint64_t* d = m.limbs();
+    const std::size_t    n = m.limb_count();
+    std::size_t          i = pos / 64;
+    if (i >= n) return pos;
+    std::uint64_t w = ~d[i] >> (pos % 64);
+    if (w != 0) return pos + static_cast<std::size_t>(__builtin_ctzll(w));
+    for (++i; i < n; ++i) if (d[i] != ~std::uint64_t(0)) return i * 64 + static_cast<std::size_t>(__builtin_ctzll(~d[i]));
+    return n * 64;
+}
+
+bool bf_any_below(const BigUInt& m, std::size_t pos) noexcept {
+    const std::uint64_t* d = m.limbs();
+    const std::size_t    n = m.limb_count();
+    const std::size_t    full = pos / 64;
+    for (std::size_t i = 0; i < full && i < n; ++i) if (d[i] != 0) return true;
+    if (full < n && (pos % 64) != 0) return (d[full] & ((std::uint64_t(1) << (pos % 64)) - 1u)) != 0;
+    return false;
+}
+
+} // namespace
+
 void BigFloat::round_significand(BigUInt& mag, std::int64_t& exp, bool neg, std::size_t prec, bool sticky, RoundingMode mode) {
     if (mag.is_undefined() || mag.is_zero()) return;
-    const std::size_t len = mag.bit_length();
-    if (len <= prec && !sticky) return;
+    const std::size_t len  = mag.bit_length();
     const std::size_t drop = (len > prec) ? (len - prec) : 0;
     bool round_bit = false;
 
     if (drop > 0) {
         round_bit = mag.get_bit(drop - 1);
-
-        if (!sticky && drop > 1) {
-            const long long ctz = mag.count_trailing_zeros();
-            sticky = (ctz >= 0) && (ctz < static_cast<long long>(drop) - 1);
-        }
-
-        mag.shift_right_mutable(drop);
-        exp = add_sat(exp, static_cast<std::int64_t>(drop));
+        if (!sticky && drop > 1) sticky = bf_any_below(mag, drop - 1);
     }
 
     bool up = false;
 
-    switch (mode) {
-        case RoundingMode::nearest_even:   up = round_bit && (sticky || mag.get_bit(0)); break;
-        case RoundingMode::nearest_away:   up = round_bit;                               break;
-        case RoundingMode::toward_zero:    up = false;                                   break;
-        case RoundingMode::toward_pos_inf: up = !neg && (round_bit || sticky);           break;
-        case RoundingMode::toward_neg_inf: up =  neg && (round_bit || sticky);           break;
+    if (drop > 0 || sticky) {
+        switch (mode) {
+            case RoundingMode::nearest_even:   up = round_bit && (sticky || mag.get_bit(drop)); break;
+            case RoundingMode::nearest_away:   up = round_bit;                                  break;
+            case RoundingMode::toward_zero:    up = false;                                      break;
+            case RoundingMode::toward_pos_inf: up = !neg && (round_bit || sticky);              break;
+            case RoundingMode::toward_neg_inf: up =  neg && (round_bit || sticky);              break;
+        }
+    }
+
+    const std::size_t sh = up ? bf_first_clear_from(mag, drop) : bf_first_set_from(mag, drop);
+
+    if (sh >= len) {
+        if (up) {
+            mag = BigUInt::one();
+            exp = add_sat(exp, static_cast<std::int64_t>(len));
+        } else {
+            mag = BigUInt::zero();
+        }
+        return;
+    }
+
+    if (sh > 0) {
+        mag.shift_right_mutable(sh);
+        exp = add_sat(exp, static_cast<std::int64_t>(sh));
     }
 
     if (up) mag.add_small_mutable(1);
 }
+
+#if defined(__SIZEOF_INT128__)
+namespace {
+inline std::size_t bf_bitlen128(unsigned __int128 m) noexcept {
+    const std::uint64_t hi = static_cast<std::uint64_t>(m >> 64);
+    const std::uint64_t lo = static_cast<std::uint64_t>(m);
+    if (hi != 0) return 128 - static_cast<std::size_t>(__builtin_clzll(hi));
+    if (lo != 0) return 64 - static_cast<std::size_t>(__builtin_clzll(lo));
+    return 0;
+}
+
+inline std::size_t bf_ctz128(unsigned __int128 m) noexcept {
+    const std::uint64_t lo = static_cast<std::uint64_t>(m);
+    if (lo != 0) return static_cast<std::size_t>(__builtin_ctzll(lo));
+    return 64 + static_cast<std::size_t>(__builtin_ctzll(static_cast<std::uint64_t>(m >> 64)));
+}
+} // namespace
+
+auto BigFloat::finish_u128(unsigned __int128 m, std::int64_t e, bool neg, std::size_t prec, bool sticky, RoundingMode mode) -> BigFloat {
+    BigFloat r;
+    if (m == 0) { r = zero(neg); return r; }
+    const std::size_t len = bf_bitlen128(m);
+    if (len > prec || sticky) {
+        const std::size_t drop = (len > prec) ? (len - prec) : 0;
+        bool round_bit = false;
+        if (drop > 0) {
+            round_bit = ((m >> (drop - 1)) & 1u) != 0;
+            if (!sticky && drop > 1) sticky = (m & ((static_cast<unsigned __int128>(1) << (drop - 1)) - 1u)) != 0;
+            m >>= drop;
+            e = add_sat(e, static_cast<std::int64_t>(drop));
+        }
+        bool up = false;
+        switch (mode) {
+            case RoundingMode::nearest_even:   up = round_bit && (sticky || (m & 1u) != 0); break;
+            case RoundingMode::nearest_away:   up = round_bit;                              break;
+            case RoundingMode::toward_zero:    up = false;                                  break;
+            case RoundingMode::toward_pos_inf: up = !neg && (round_bit || sticky);          break;
+            case RoundingMode::toward_neg_inf: up =  neg && (round_bit || sticky);          break;
+        }
+        if (up) m += 1u;
+    }
+    const std::size_t tz = bf_ctz128(m);
+    m >>= tz;
+    e = add_sat(e, static_cast<std::int64_t>(tz));
+    if (e > exp_max) return infinity(neg);
+    if (e < exp_min) return zero(neg);
+    r.m_mag = BigUInt::from_two_limbs(static_cast<std::uint64_t>(m), static_cast<std::uint64_t>(m >> 64));
+    r.m_exp = e;
+    r.m_neg = neg;
+    r.m_cls = fpclass::finite;
+    return r;
+}
+#endif
 
 auto BigFloat::pow5(std::uint64_t n) -> BigUInt {
     BigUInt r = BigUInt::one(), b(std::uint64_t(5));
@@ -262,6 +356,23 @@ auto BigFloat::add_finite(
     const BigUInt& bm, bool bneg, std::int64_t be,
     const BigFloatContext& ctx
 ) -> BigFloat {
+#if defined(__SIZEOF_INT128__)
+    if (am.limb_count() == 1 && bm.limb_count() == 1 && !am.is_undefined() && !bm.is_undefined()) {
+        const std::int64_t lo = (ae < be) ? ae : be;
+        const std::int64_t sa = ae - lo;
+        const std::int64_t sb = be - lo;
+        const std::size_t  la = am.bit_length();
+        const std::size_t  lb = bm.bit_length();
+        if (sa >= 0 && sb >= 0 && static_cast<std::uint64_t>(sa) + la <= 126 && static_cast<std::uint64_t>(sb) + lb <= 126) {
+            const unsigned __int128 A = static_cast<unsigned __int128>(am.limbs()[0]) << sa;
+            const unsigned __int128 B = static_cast<unsigned __int128>(bm.limbs()[0]) << sb;
+            if (aneg == bneg) return finish_u128(A + B, lo, aneg, ctx.precision, false, ctx.rounding_mode);
+            if (A == B) return zero(ctx.rounding_mode == RoundingMode::toward_neg_inf);
+            if (A > B) return finish_u128(A - B, lo, aneg, ctx.precision, false, ctx.rounding_mode);
+            return finish_u128(B - A, lo, bneg, ctx.precision, false, ctx.rounding_mode);
+        }
+    }
+#endif
     const std::int64_t prec = static_cast<std::int64_t>(ctx.precision);
     const std::int64_t a2   = add_sat(ae, static_cast<std::int64_t>(am.bit_length()));
     const std::int64_t b2   = add_sat(be, static_cast<std::int64_t>(bm.bit_length()));
@@ -323,7 +434,46 @@ auto BigFloat::mul_finite(
     const BigFloatContext& ctx
 ) -> BigFloat {
     const bool   neg = (aneg != bneg);
-    BigUInt      p   = am * bm;          
+#if defined(__SIZEOF_INT128__)
+    if (am.limb_count() == 1 && bm.limb_count() == 1 && !am.is_undefined() && !bm.is_undefined()) {
+        const unsigned __int128 pp = static_cast<unsigned __int128>(am.limbs()[0]) * bm.limbs()[0];
+        return finish_u128(pp, add_sat(ae, be), neg, ctx.precision, false, ctx.rounding_mode);
+    }
+#endif
+    const std::size_t La = am.bit_length();
+    const std::size_t Lb = bm.bit_length();
+    const std::size_t T  = ctx.precision + 128;
+
+    if ((La > T || Lb > T) && La + Lb > 2 * ctx.precision + 512 && (La > 640 || Lb > 640) && !am.is_undefined() && !bm.is_undefined()) {
+        const std::size_t sa = (La > T) ? (La - T) : 0;
+        const std::size_t sb = (Lb > T) ? (Lb - T) : 0;
+        const bool        da = sa != 0 && bf_any_below(am, sa);
+        const bool        db = sb != 0 && bf_any_below(bm, sb);
+        BigUInt At = (sa != 0) ? am.shifted_right(sa) : am;
+        BigUInt Bt = (sb != 0) ? bm.shifted_right(sb) : bm;
+        std::int64_t e0 = add_sat(add_sat(ae, be), static_cast<std::int64_t>(sa + sb));
+        BigUInt lo = At * Bt;
+        if (!da && !db) {
+            round_significand(lo, e0, neg, ctx.precision, false, ctx.rounding_mode);
+            BigFloat r;
+            r.set_finite(std::move(lo), neg, e0);
+            return r;
+        }
+        BigUInt hi = lo;
+        if (da) hi.add_mutable(Bt);
+        if (db) hi.add_mutable(At);
+        if (da && db) hi.add_small_mutable(1);
+        std::int64_t e1 = e0;
+        round_significand(lo, e0, neg, ctx.precision, true, ctx.rounding_mode);
+        round_significand(hi, e1, neg, ctx.precision, true, ctx.rounding_mode);
+        if (e0 == e1 && lo.compare(hi) == 0) {
+            BigFloat r;
+            r.set_finite(std::move(lo), neg, e0);
+            return r;
+        }
+    }
+
+    BigUInt      p   = am * bm;
     std::int64_t e   = add_sat(ae, be);
     round_significand(p, e, neg, ctx.precision, false, ctx.rounding_mode);
     BigFloat r;
@@ -369,10 +519,22 @@ auto BigFloat::divide_finite(
     const std::size_t want = ctx.precision + 1;  
     const std::size_t s    = (Lx < Ly + want) ? (Ly + want - Lx) : 0;
     if (s > BigUInt::max_bits - Lx) return undefined();
+#if defined(__SIZEOF_INT128__)
+    if (Ly <= 64 && Lx + s <= 128 && !xm.is_undefined() && !ym.is_undefined()) {
+        const unsigned __int128 nn = static_cast<unsigned __int128>(xm.limbs()[0]) << s;
+        const unsigned __int128 nx = (xm.limb_count() > 1) ? (static_cast<unsigned __int128>(xm.limbs()[1]) << (64 + s)) : 0;
+        const unsigned __int128 num = nn | nx;
+        const std::uint64_t     d   = ym.limbs()[0];
+        const unsigned __int128 qq  = num / d;
+        const bool              stk = (num - qq * d) != 0;
+        return finish_u128(qq, add_sat(add_sat(xe, -ye), -static_cast<std::int64_t>(s)), neg, ctx.precision, stk, ctx.rounding_mode);
+    }
+#endif
     BigUInt n = xm;
     n.shift_left_mutable(s);
-    BigUInt    q      = n / ym;
-    const bool sticky = !(n % ym).is_zero();
+    BigUInt    rm;
+    BigUInt    q      = mdetail::divmod(n, ym, rm);
+    const bool sticky = !rm.is_zero();
     std::int64_t e    = add_sat(add_sat(xe, -ye), -static_cast<std::int64_t>(s));
     round_significand(q, e, neg, ctx.precision, sticky, ctx.rounding_mode);
     BigFloat r;
@@ -680,10 +842,20 @@ auto BigFloat::get_fractional_part() const -> BigFloat {
 
 auto BigFloat::rounded(const BigFloatContext& ctx) const -> BigFloat {
     if (m_cls != fpclass::finite || m_mag.is_zero()) return *this;
-    if (m_mag.bit_length() <= ctx.precision)         return *this;
-    BigUInt      m = m_mag;
+    const std::size_t len = m_mag.bit_length();
+    if (len <= ctx.precision)                        return *this;
+    const std::size_t k = (len - ctx.precision - 1) / 64;
+    BigUInt      m;
     std::int64_t e = m_exp;
-    round_significand(m, e, m_neg, ctx.precision, false, ctx.rounding_mode);
+    bool         sticky = false;
+    if (k > 1) {
+        sticky = bf_any_below(m_mag, 64 * (k - 1));
+        m = BigUInt::from_limbs(m_mag.limbs() + (k - 1), m_mag.limb_count() - (k - 1));
+        e = add_sat(e, static_cast<std::int64_t>(64 * (k - 1)));
+    } else {
+        m = m_mag;
+    }
+    round_significand(m, e, m_neg, ctx.precision, sticky, ctx.rounding_mode);
     BigFloat r;
     r.set_finite(std::move(m), m_neg, e);
     return r;

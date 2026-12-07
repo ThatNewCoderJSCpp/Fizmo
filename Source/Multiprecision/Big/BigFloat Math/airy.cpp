@@ -129,8 +129,8 @@ ay_val ay_from_series(ay_kind k, const BF& x, std::size_t want) {
 
     if (v.is_zero()) return ay_val{v, 1.0e9};
     const double lv    = ay_l2lo(v);
-    const double units = std::exp2(lparts + 3.0 - lv) + std::exp2(s.E + 1.0 - lv) + 2.0;
-    return ay_val{v, std::log2(units) + 1.0};
+    const double lunits = ay_lsum(ay_lsum(lparts + 3.0 - lv, s.E + 1.0 - lv), 1.0);
+    return ay_val{v, lunits + 1.0};
 }
 
 bool ay_u_available(double zeta, double target) {
@@ -226,8 +226,8 @@ ay_val ay_neg_asym(const BF& y, bool bi, std::size_t want) {
     if (v.is_zero()) return ay_val{v, 1.0e9};
     const double lPQ   = ay_lsum(ay_l2hi(P), ay_l2hi(Q));
     const double labs  = ay_lsum(ay_lsum(lPQ + std::log2(3.0 * zd + 8.0), E + 1.0), tail + static_cast<double>(want));  
-    const double units = std::exp2(ay_l2hi(pre) + labs - ay_l2lo(v)) + 3.0;
-    return ay_val{v, std::log2(units) + 1.0};
+    const double lunits = ay_lsum(ay_l2hi(pre) + labs - ay_l2lo(v), std::log2(3.0));
+    return ay_val{v, lunits + 1.0};
 }
 
 ay_val ay_hi_neg_asym(const BF& y, std::size_t want) {
@@ -312,8 +312,8 @@ ay_val ay_eval(ay_kind k, const BF& x, std::size_t want) {
             const BF v = BF::sub(b.v, h.v, wc);
             if (v.is_zero()) return ay_val{v, 1.0e9};
             const double lv    = ay_l2lo(v);
-            const double units = std::exp2(ay_l2hi(b.v) + b.lost - lv) + std::exp2(ay_l2hi(h.v) + h.lost - lv) + 1.0;
-            return ay_val{v, std::log2(units) + 1.0};
+            const double lunits = ay_lsum(ay_lsum(ay_l2hi(b.v) + b.lost - lv, ay_l2hi(h.v) + h.lost - lv), 0.0);
+            return ay_val{v, lunits + 1.0};
         }
     }
 }

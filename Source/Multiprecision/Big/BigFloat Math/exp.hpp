@@ -36,6 +36,22 @@ inline bool exp_guard_exhausted(std::size_t prec, std::size_t guard) noexcept {
 
 BigFloat exp_finite(const BigFloat& x, const BigFloatContext& ctx);
 
+BigUInt fx_mul(const BigUInt& a, const BigUInt& b, std::size_t n);
+
+std::size_t fx_reduce_steps(std::size_t n) noexcept;
+
+BigUInt exp_fx(const BigUInt& r, std::size_t n, std::size_t s, std::size_t& err_bits);
+
+BigUInt exp_fx(const BigUInt& r, std::size_t n, std::size_t& err_bits);
+
+bool to_fixed_floor(const BigFloat& x, std::size_t n, BigUInt& out);
+
+std::vector<BigUInt> fx_powers(const BigUInt& w, std::size_t n, std::size_t m);
+
+BigUInt fx_series(const std::vector<BigUInt>& pw, std::size_t n, std::size_t T, std::uint64_t (*d)(std::uint64_t));
+
+std::size_t fx_series_terms(double lw, std::size_t n, std::uint64_t (*d)(std::uint64_t));
+
 } // namespace detail
 
 BigFloat exp(const BigFloat& x, const BigFloatContext& ctx);

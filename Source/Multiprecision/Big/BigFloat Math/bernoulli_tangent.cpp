@@ -240,12 +240,77 @@ std::string BigBernoulliNumber::to_string() const {
     return s + BigFloat(m_den).to_string(BigFloat::no_digit_limit, -1000000);
 }
 
+namespace detail {
+
+std::size_t bn_bits_u64(std::uint64_t v) noexcept {
+    std::size_t r = 0;
+    while (v != 0) { ++r; v >>= 1; }
+    return r;
+}
+
+BigFloat bn_powi(const BigFloat& b, std::uint64_t e, const BigFloatContext& wc) {
+    BigFloat r = BigFloat::one();
+    BigFloat x = b;
+    while (e != 0) {
+        if (e & 1u) r = BigFloat::mul(r, x, wc);
+        e >>= 1;
+        if (e != 0) x = BigFloat::mul(x, x, wc);
+    }
+    return r;
+}
+
+struct bn_zeta_state {
+    std::size_t           w = 0;
+    std::size_t           n = 0;
+    std::vector<BigFloat> pk;
+    BigFloat              fr;
+};
+
+bool bn_float_zeta(std::size_t n, const BigFloatContext& ctx, BigFloat& out) {
+    static thread_local bn_zeta_state st;
+    const std::size_t p = ctx.precision;
+    const std::size_t w = p + 48 + 2 * bn_bits_u64(n);
+    const BigFloatContext wc(w, RoundingMode::nearest_even);
+    const double      lk = static_cast<double>(w + 4) / static_cast<double>(2 * n);
+    if (lk > 7.0) return false;
+    const std::size_t K = static_cast<std::size_t>(std::ceil(std::exp2(lk))) + 1;
+    const bool step = (st.w == w && st.n < n && st.n + 64 > n && st.pk.size() > K);
+    if (step) {
+        for (std::size_t m = st.n; m < n; ++m) {
+            for (std::size_t k = 2; k < st.pk.size(); ++k) st.pk[k] = BigFloat::div(st.pk[k], BigFloat(static_cast<std::uint64_t>(k * k)), wc);
+            const BigFloat i4 = BigFloat::div(BigFloat(static_cast<std::uint64_t>((2 * m + 1) * (2 * m + 2))), BigFloat::mul(multiprecision::constants::two_pi(wc), multiprecision::constants::two_pi(wc), wc), wc);
+            st.fr = BigFloat::mul(st.fr, i4, wc);
+        }
+    } else {
+        st.pk.assign(K + 1, BigFloat::zero());
+        for (std::size_t k = 2; k <= K; ++k) st.pk[k] = bn_powi(BigFloat(static_cast<std::uint64_t>(k)), 2 * n, wc).reciprocal(wc);
+        BigFloat f = BigFloat::one();
+        for (std::uint64_t j = 2; j <= 2 * n; ++j) f = BigFloat::mul(f, BigFloat(j), wc);
+        st.fr = BigFloat::div(f, bn_powi(multiprecision::constants::two_pi(wc), 2 * n, wc), wc);
+    }
+    st.w = w;
+    st.n = n;
+    BigFloat z = BigFloat::one();
+    for (std::size_t k = 2; k < st.pk.size(); ++k) z = BigFloat::add(z, st.pk[k], wc);
+    BigFloat v = BigFloat::mul(st.fr, z, wc).scaled_pow2(1);
+    const std::size_t err = 8 + 2 * bn_bits_u64(4 * n + 64);
+    if (!::fizmo::math::detail::ziv_round_safe(v, w, err, p)) return false;
+    out = v.rounded(ctx).with_sign(n % 2 == 0);
+    return true;
+}
+
+} // namespace detail
+
 BigFloat bernoulli_float(std::size_t k, const BigFloatContext& ctx) {
     if (k == 0)     return BigFloat::one();
     if (k == 1)     return BigFloat::one(true).scaled_pow2(-1);
     if (k % 2 == 1) return BigFloat::zero();
     const std::size_t n = k / 2;
     if (n > detail::bn_index_cap) return BigFloat::undefined();
+    if (n > detail::tangent_cache().size() && n >= (ctx.precision + 32) / 12 + 8) {
+        BigFloat z;
+        if (detail::bn_float_zeta(n, ctx, z)) return z;
+    }
     BigUInt num = tangent_number(n);
     if (num.is_undefined()) return BigFloat::undefined();
     if (num.is_indeterminate()) return BigFloat::indeterminate();

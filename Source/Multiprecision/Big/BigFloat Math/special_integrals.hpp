@@ -64,6 +64,10 @@ zt_val sp_ei_series(const BF& x, std::size_t want);
 
 zt_val sp_en_series(const BF& x, std::uint64_t n, std::size_t want);
 
+bool sp_en_cf_ok(const BF& x, std::size_t want);
+
+zt_val sp_en_cf(const BF& x, std::uint64_t n, std::size_t want);
+
 bool sp_en_asym_ok(double lx, std::uint64_t n, double target);
 
 zt_val sp_en_asym(const BF& x, std::uint64_t n, std::size_t want);

@@ -249,6 +249,24 @@ BigFloat legendre_chi(const BigFloat& x, const BigFloat& s, const BigFloatContex
     const BigFloat a  = x.abs();
     const BigFloat na = -a;
     return hzdetail::hz_drive(ztdetail::zt_guard0(s), ctx, [&](std::size_t want) -> zt_val {
+        if (want >= 512) {
+            const std::size_t     w2 = want + 8;
+            const BigFloatContext c2(w2, RoundingMode::nearest_even);
+            const BigFloatContext wc(want, RoundingMode::nearest_even);
+            const zt_val A = pldetail::pl_raw_unit(BigFloat::mul(a, a, c2), s, om, w2);
+            if (!A.v.is_finite()) return A;
+            const zt_val B = pldetail::pl_raw_unit(na, s, om, w2);
+            if (!B.v.is_finite()) return B;
+            const BigFloat f  = exp(-BigFloat::mul(s, multiprecision::constants::ln2(c2), c2), c2);
+            const BigFloat fa = BigFloat::mul(f, A.v, c2);
+            BigFloat v = BigFloat::sub(fa, B.v, wc);
+            if (x.signbit()) v = -v;
+            if (v.is_zero() || !v.is_finite()) return zt_val{v, 1.0e9};
+            const double lv    = hzdetail::hz_l2(v);
+            const double ef    = 4.0 + 3.0 * std::fabs(ztdetail::zt_to_double(s));
+            const double units = std::exp2(hzdetail::hz_l2(fa) - lv - 8.0) * (std::exp2(A.lost) + ef + 1.0) + std::exp2(hzdetail::hz_l2(B.v) - lv - 8.0) * std::exp2(B.lost) + 1.0;
+            return zt_val{v, std::log2(units) + 1.0};
+        }
         const zt_val A = pldetail::pl_raw_unit(a, s, om, want);
         if (!A.v.is_finite()) return A;
         const zt_val B = pldetail::pl_raw_unit(na, s, om, want);

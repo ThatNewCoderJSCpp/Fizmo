@@ -25,6 +25,8 @@ inline std::size_t tg_splits(std::size_t p) noexcept {
 
 void tg_sincos_small(const BigFloat& r, const BigFloatContext& wc, BigFloat& s, BigFloat& c);
 
+void tg_sincos_fx(const BigUInt& R, std::size_t N, BigUInt& S, BigUInt& C);
+
 bool tg_sincos_raw(const BigFloat& x, std::size_t want, BigFloat& sx, BigFloat& cx);
 
 enum class trig_sel : std::uint8_t { sin_v, cos_v, tan_v, cot_v, sec_v, csc_v };

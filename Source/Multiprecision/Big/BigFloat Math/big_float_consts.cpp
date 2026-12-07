@@ -11,19 +11,7 @@ namespace constants {
 namespace bfdetail {
 
 BigUInt isqrt(const BigUInt& v) {                  
-    if (v.is_undefined()) return v;
-    if (v.is_zero())      return BigUInt::zero();
-    BigUInt x = unit((v.bit_length() + 1) / 2);           
-
-    for (;;) {
-        BigUInt y = v / x;
-        y.add_mutable(x);
-        y.shift_right_mutable(1);
-        if (!(y < x)) break;
-        x = std::move(y);
-    }
-
-    return x;
+    return ::fizmo::math::detail::isqrt(v);
 }
 
 BigUInt atan_inv_fixed(std::uint64_t q, std::size_t N) {
@@ -32,10 +20,11 @@ BigUInt atan_inv_fixed(std::uint64_t q, std::size_t N) {
     BigUInt pos = term;
     BigUInt neg = BigUInt::zero();
     const std::uint64_t qq = q * q;
+    const SmallDivisor  dq(qq);
     bool sub = true;
 
     for (std::uint64_t k = 3; ; k += 2, sub = !sub) {
-        term.div_small_mutable(qq);
+        term.div_small_mutable(dq);
         if (term.is_zero()) break;
         BigUInt t = term;
         t.div_small_mutable(k);
@@ -52,9 +41,10 @@ BigUInt atanh_inv_fixed(std::uint64_t q, std::size_t N) {
     term.div_small_mutable(q);
     BigUInt sum = term;
     const std::uint64_t qq = q * q;
+    const SmallDivisor  dq(qq);
 
     for (std::uint64_t k = 3; ; k += 2) {
-        term.div_small_mutable(qq);
+        term.div_small_mutable(dq);
         if (term.is_zero()) break;
         BigUInt t = term;
         t.div_small_mutable(k);
@@ -185,6 +175,22 @@ bool round_is_safe(const BigUInt& mag, std::size_t prec, std::size_t err_bits) {
 }
 
 BigFloat materialize(fixed_fn gen, fixed_cache& cache, bool neg, const BigFloatContext& ctx) {
+    for (const fixed_memo& m : cache.memo) {
+        if (m.prec == ctx.precision && m.mode == ctx.rounding_mode) return neg ? -m.value : m.value;
+    }
+    const BigFloat pos = materialize_fresh(gen, cache, ctx);
+    if (pos.is_finite()) {
+        fixed_memo& slot = cache.memo[cache.memo_next];
+        cache.memo_next = (cache.memo_next + 1) % 4;
+        slot.value = pos;
+        slot.prec  = ctx.precision;
+        slot.mode  = ctx.rounding_mode;
+    }
+    return neg ? -pos : pos;
+}
+
+BigFloat materialize_fresh(fixed_fn gen, fixed_cache& cache, const BigFloatContext& ctx) {
+    const bool        neg   = false;
     const std::size_t slack = 32;                          
     const std::size_t err   = 6;                           
     std::size_t work = ctx.precision + 32;

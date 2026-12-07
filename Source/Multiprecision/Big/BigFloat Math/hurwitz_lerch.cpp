@@ -165,6 +165,98 @@ hz_plan hz_choose(const hz_sinfo& si, double la, std::size_t want) {
     return best;
 }
 
+bool hz_binom_powers(const BigFloat& s, const BigFloat& a, std::uint64_t N, std::size_t W, const std::vector<std::size_t>& wk, std::vector<BigFloat>& out) {
+    return hz_binom_powers(s, a, N, W, wk, out, 0.0);
+}
+
+bool hz_binom_powers(const BigFloat& s, const BigFloat& a, std::uint64_t N, std::size_t W, const std::vector<std::size_t>& wk, std::vector<BigFloat>& out, double rate) {
+    if (N < 1 || !a.is_finite() || a.is_zero() || a.signbit()) return false;
+    const BigInt  mi = a.get_integer_part();
+    if (mi.is_unordered() || mi.magnitude().bit_length() > 40) return false;
+    const std::uint64_t m = mi.magnitude().is_zero() ? 0 : mi.get_lowest_bits();
+    const BigFloatContext xc(W, RoundingMode::nearest_even);
+    const BigFloat f = BigFloat::sub(a, BigFloat(m), xc);
+    const std::uint64_t J = m + N;
+    if (J >= (std::uint64_t(1) << 22)) return false;
+    std::vector<BigFloat> pw;
+    if (rate > 0.0) {
+        const BigFloatContext gc(BigFloatContext::clamp_precision(W + static_cast<std::size_t>(rate * static_cast<double>(m)) + 8), RoundingMode::nearest_even);
+        pw = ztdetail::zt_powers_graded(s, J, gc, rate);
+    } else {
+        pw = ztdetail::zt_powers(s, J, xc);
+    }
+    out.assign(static_cast<std::size_t>(N), BigFloat::zero());
+    if (f.is_zero()) {
+        for (std::uint64_t k = 0; k < N; ++k) {
+            if (m + k == 0) return false;
+            out[k] = pw[m + k].rounded(BigFloatContext(BigFloatContext::clamp_precision(wk[k]), RoundingMode::nearest_even));
+        }
+        return true;
+    }
+    const std::uint64_t j0 = 8;
+    const std::size_t   Lf = (W + 63) / 64;
+    const std::size_t   FB = Lf * 64;
+    std::vector<BigFloat> cf;
+    std::vector<double>   lc;
+    double                lmax = 0.0;
+    {
+        BigFloat c = BigFloat::one();
+        const double lj0 = std::log2(static_cast<double>(j0));
+        for (std::uint64_t i = 0; ; ++i) {
+            const double l = c.is_zero() ? -1.0e18 : hz_l2(c.abs());
+            cf.push_back(c);
+            lc.push_back(l);
+            lmax = std::max(lmax, l);
+            if (c.is_zero() || l - static_cast<double>(i) * lj0 < -static_cast<double>(FB) - 8.0) break;
+            if (i > 64 * W) return false;
+            c = BigFloat::mul(c, BigFloat::add(s, BigFloat(i), xc), xc);
+            c = BigFloat::mul(c, f, xc);
+            c = BigFloat::div(c, BigFloat(i + 1), xc);
+            c = -c;
+        }
+    }
+    const std::size_t nc = cf.size();
+    const std::size_t H  = static_cast<std::size_t>((lmax + static_cast<double>(ztdetail::zt_bitlen(nc)) + 4.0) / 64.0) + 1;
+    const std::size_t T  = Lf + H;
+    std::vector<FixedSigned> CA(nc, FixedSigned(FB, H));
+    for (std::size_t i = 0; i < nc; ++i) {
+        if (cf[i].is_zero()) continue;
+        if (!CA[i].assign(cf[i])) return false;
+    }
+    FixedSigned acc(FB, H);
+    for (std::uint64_t k = 0; k < N; ++k) {
+        const std::uint64_t   j  = m + k;
+        const std::size_t     wj = std::min<std::size_t>(FB, wk[k] + 24);
+        const BigFloatContext oc(BigFloatContext::clamp_precision(wk[k] + 8), RoundingMode::nearest_even);
+        if (j < j0) {
+            const BigFloatContext jc(BigFloatContext::clamp_precision(wj), RoundingMode::nearest_even);
+            out[k] = exp(-BigFloat::mul(s, ln(BigFloat::add(BigFloat(j), f, jc), jc), jc), oc);
+            continue;
+        }
+        const double ljj = std::log2(static_cast<double>(j));
+        std::size_t  I   = 0;
+        while (I + 1 < nc && lc[I + 1] - static_cast<double>(I + 1) * ljj >= -static_cast<double>(wj) - 8.0) ++I;
+        const double      ljl = ljj - 1.0e-9;
+        const std::size_t gd  = 8 + ztdetail::zt_bitlen(I + 1);
+        auto lowlimb = [&](std::size_t i) -> std::size_t {
+            const double v  = static_cast<double>(wj + gd) - std::floor(static_cast<double>(i) * ljl);
+            const double vb = std::min(std::max(v, 1.0), static_cast<double>(FB));
+            return acc.window_low(static_cast<std::size_t>(vb));
+        };
+        const SmallDivisor dj(j);
+        std::size_t lo = lowlimb(I);
+        acc.set_zero();
+        acc.add(CA[I], lo);
+        for (std::size_t i = I; i-- > 0;) {
+            lo = lowlimb(i);
+            acc.div_small(dj, lo);
+            acc.add(CA[i], lo);
+        }
+        out[k] = BigFloat::mul(acc.to_big_float(), pw[j], oc);
+    }
+    return true;
+}
+
 bool hz_shift_powers(const BigFloat& s, const BigFloat& a, std::uint64_t N, const BigFloatContext& wc, std::vector<BigFloat>& out) {
     using multiprecision::constants::bfdetail::unit;
     using multiprecision::constants::bfdetail::fx_mul;
@@ -250,7 +342,14 @@ zt_val hz_em(const BigFloat& s, const BigFloat& om, const BigFloat& a, const hz_
 
     std::vector<BigFloat> spw;
 
-    if (hz_shift_powers(s, a, pl.N, wc, spw)) {
+    bool binom = false;
+    if (want >= ztdetail::zt_em_min_bits && pl.N >= 16) {
+        const std::vector<std::size_t> wk(static_cast<std::size_t>(pl.N), want + 8);
+        binom = hz_binom_powers(s, a, pl.N, want + 32 + ztdetail::zt_bitlen(pl.N), wk, spw);
+    }
+    if (binom) {
+        for (std::uint64_t k = 0; k < pl.N; ++k) S1 = BigFloat::add(S1, spw[k], ac);
+    } else if (hz_shift_powers(s, a, pl.N, wc, spw)) {
         for (std::uint64_t k = 0; k < pl.N; ++k) S1 = BigFloat::add(S1, spw[k], ac);
     } else {
         for (std::uint64_t k = 0; k < pl.N; ++k) {
@@ -465,14 +564,47 @@ zt_val lp_direct(const BigFloat& L, bool neg, const BigFloat& s, const BigFloat&
     const BigFloatContext tc(BigFloatContext::clamp_precision(want + ztdetail::zt_bitlen(p.N) + 8), RoundingMode::nearest_even);
     std::vector<BigFloat> pw;
     BigFloat              eL, en = BigFloat::one();
+    const double rate = (Ld < 0.0) ? -Ld / hz_ln2 : 0.0;
     if (unit) {
-        pw = ztdetail::zt_powers(s, p.N, tc);
+        pw = ztdetail::zt_powers_graded(s, p.N, tc, rate);
         eL = exp(L, tc);
     }
 
+    const std::size_t nb = ztdetail::zt_bitlen(p.N);
+    std::vector<BigFloat> hp;
+    bool                  hb = false;
+    if (!unit && want >= 512 && p.N >= 16 && !a.signbit() && rate > 0.0) {
+        std::vector<std::size_t> pk(static_cast<std::size_t>(p.N), want);
+        for (std::uint64_t n = 0; n < p.N; ++n) {
+            const double lt  = (static_cast<double>(n) * Ld - sd * hz_ln_add(la, n)) / hz_ln2;
+            const double gap = p.lmax - lt;
+            if (gap > 0.0) {
+                const double q = static_cast<double>(want) - gap + 24.0 + static_cast<double>(nb);
+                pk[n] = (q < 64.0) ? 64 : (q < static_cast<double>(want) ? static_cast<std::size_t>(q) : want);
+            }
+        }
+        double rr = std::numeric_limits<double>::infinity();
+        for (std::uint64_t n = 1; n < p.N; ++n) rr = std::min(rr, (static_cast<double>(want + 24 + nb) - static_cast<double>(pk[n])) / static_cast<double>(n));
+        if (!std::isfinite(rr)) rr = 0.0;
+        hb = hz_binom_powers(s, a, p.N, want + 40 + nb, pk, hp, rr);
+        if (hb) eL = exp(L, tc);
+    }
     for (std::uint64_t n = 0; n < p.N; ++n) {
-        const BigFloat t = unit ? BigFloat::mul(en, pw[n + 1], wc) : lp_term(L, s, a, n, wc);
-        if (unit) en = BigFloat::mul(en, eL, tc);
+        std::size_t pr = want;
+        if (unit) {
+            const double q = static_cast<double>(want) - rate * static_cast<double>(n) + 24.0 + static_cast<double>(nb);
+            pr = (q < 64.0) ? 64 : (q < static_cast<double>(want) ? static_cast<std::size_t>(q) : want);
+        } else {
+            const double lt  = (static_cast<double>(n) * Ld - sd * hz_ln_add(la, n)) / hz_ln2;
+            const double gap = p.lmax - lt;
+            if (gap > 0.0) {
+                const double q = static_cast<double>(want) - gap + 24.0 + static_cast<double>(nb);
+                pr = (q < 64.0) ? 64 : (q < static_cast<double>(want) ? static_cast<std::size_t>(q) : want);
+            }
+        }
+        const BigFloatContext pc(pr, RoundingMode::nearest_even);
+        const BigFloat t = unit ? BigFloat::mul(en, pw[n + 1], pc) : (hb ? BigFloat::mul(en, hp[n], pc) : lp_term(L, s, a, n, pc));
+        if (unit || hb) en = BigFloat::mul(en, eL.rounded(BigFloatContext(BigFloatContext::clamp_precision(pr + nb + 8), RoundingMode::nearest_even)), BigFloatContext(BigFloatContext::clamp_precision(pr + nb + 8), RoundingMode::nearest_even));
         S = (neg && (n & 1u)) ? BigFloat::sub(S, t, ac) : BigFloat::add(S, t, ac);
     }
 
@@ -509,14 +641,49 @@ zt_val lp_alt(const BigFloat& L, const BigFloat& s, const BigFloat& a, std::size
     const BigFloatContext tc(BigFloatContext::clamp_precision(want + ztdetail::zt_bitlen(n) + 8), RoundingMode::nearest_even);
     std::vector<BigFloat> pw;
     BigFloat              eL, en = BigFloat::one();
+    const double rate = (Ld < 0.0) ? -Ld / hz_ln2 : 0.0;
     if (unit) {
-        pw = ztdetail::zt_powers(s, n, tc);
+        pw = ztdetail::zt_powers_graded(s, n, tc, rate);
         eL = exp(L, tc);
     }
 
+    const double lt0 = (0.0 * Ld - sd * hz_ln_add(la, 0)) / hz_ln2;
+    std::vector<BigFloat> hp;
+    bool                  hb = false;
+    if (!unit && want >= 512 && n >= 16 && !a.signbit()) {
+        const std::size_t        nb = ztdetail::zt_bitlen(n);
+        std::vector<std::size_t> pk(static_cast<std::size_t>(n), want);
+        double                   rr = std::numeric_limits<double>::infinity();
+        for (std::uint64_t k = 1; k < n; ++k) {
+            const double lt  = (static_cast<double>(k) * Ld - sd * hz_ln_add(la, k)) / hz_ln2;
+            const double gap = lt0 - lt;
+            if (gap > 0.0) {
+                const double q = static_cast<double>(want) - gap + 24.0 + static_cast<double>(nb);
+                pk[k] = (q < 64.0) ? 64 : (q < static_cast<double>(want) ? static_cast<std::size_t>(q) : want);
+            }
+            rr = std::min(rr, (static_cast<double>(want + 24 + nb) - static_cast<double>(pk[k])) / static_cast<double>(k));
+        }
+        if (!std::isfinite(rr)) rr = 0.0;
+        hb = hz_binom_powers(s, a, n, want + 40 + nb, pk, hp, rr);
+        if (hb) eL = exp(L, tc);
+    }
     for (std::uint64_t k = 0; k < n; ++k) {
-        const BigFloat t = (k == 0) ? t0 : (unit ? BigFloat::mul(en, pw[k + 1], wc) : lp_term(L, s, a, k, wc));
-        if (unit) en = BigFloat::mul(en, eL, tc);
+        std::size_t pr = want;
+        if (unit && k > 0) {
+            const double q = static_cast<double>(want) - rate * static_cast<double>(k) + 24.0 + static_cast<double>(ztdetail::zt_bitlen(n));
+            pr = (q < 64.0) ? 64 : (q < static_cast<double>(want) ? static_cast<std::size_t>(q) : want);
+        } else if (!unit && k > 0) {
+            const double lt  = (static_cast<double>(k) * Ld - sd * hz_ln_add(la, k)) / hz_ln2;
+            const double gap = lt0 - lt;
+            if (gap > 0.0) {
+                const double q = static_cast<double>(want) - gap + 24.0 + static_cast<double>(ztdetail::zt_bitlen(n));
+                pr = (q < 64.0) ? 64 : (q < static_cast<double>(want) ? static_cast<std::size_t>(q) : want);
+            }
+        }
+        const BigFloatContext pc(pr, RoundingMode::nearest_even);
+        const BigFloatContext ec(BigFloatContext::clamp_precision(pr + ztdetail::zt_bitlen(n) + 8), RoundingMode::nearest_even);
+        const BigFloat t = (k == 0) ? t0 : (unit ? BigFloat::mul(en, pw[k + 1], pc) : (hb ? BigFloat::mul(en, hp[k], pc) : lp_term(L, s, a, k, pc)));
+        if (unit || hb) en = BigFloat::mul(en, eL.rounded(ec), ec);
         BigUInt e = dn;
         e.sub_mutable(dk);
         const BigInt q = BigFloat::mul(BigFloat(e), t, wc).scaled_pow2(F).get_integer_part();
@@ -529,6 +696,26 @@ zt_val lp_alt(const BigFloat& L, const BigFloat& s, const BigFloat& a, std::size
     const BigFloat v  = BigFloat::div(BigFloat(A).scaled_pow2(-F), BigFloat(dn), wc);
     const double   ce = 4.0 + 3.0 * (static_cast<double>(n) * std::fabs(Ld) + std::fabs(sd) * std::max(std::fabs(hz_ln_add(la, 0)), std::fabs(hz_ln_add(la, n))));
     return zt_val{v, std::log2(2.0 * (0.25 + 1.01 * bs * ce) + 0.5 + 2.0 + 1.0) + 1.0};
+}
+
+zt_val lp_dup(const BigFloat& L, const BigFloat& s, const BigFloat& a, std::size_t want) {
+    const double Ld = ztdetail::zt_to_double(L);
+    if (Ld <= -hz_ln2) return lp_direct(L, false, s, a, want);
+    const std::size_t     w2 = want + 8;
+    const BigFloatContext c2(w2, RoundingMode::nearest_even);
+    const BigFloatContext wc(want, RoundingMode::nearest_even);
+    const zt_val A = lp_dup(L.scaled_pow2(1), s, a.scaled_pow2(-1), w2);
+    if (!A.v.is_finite()) return A;
+    const zt_val B = lp_alt(L, s, a, w2);
+    if (!B.v.is_finite()) return B;
+    const BigFloat f  = exp(BigFloat::mul(ztdetail::zt_one_minus(s), multiprecision::constants::ln2(c2), c2), c2);
+    const BigFloat fa = BigFloat::mul(f, A.v, c2);
+    const BigFloat v  = BigFloat::sub(fa, B.v, wc);
+    if (v.is_zero() || !v.is_finite()) return zt_val{v, 1.0e9};
+    const double lv    = hz_l2(v);
+    const double ef    = 4.0 + 3.0 * std::fabs(ztdetail::zt_to_double(s) - 1.0);
+    const double units = std::exp2(hz_l2(fa) - lv - 8.0) * (std::exp2(A.lost) + ef + 1.0) + std::exp2(hz_l2(B.v) - lv - 8.0) * std::exp2(B.lost) + 1.0;
+    return zt_val{v, std::log2(units) + 1.0};
 }
 
 zt_val lp_halving(const BigFloat& L, const BigFloat& s, const BigFloat& om, const BigFloat& a, std::uint64_t k, std::size_t want) {
@@ -605,7 +792,15 @@ BigFloat hurwitz_zeta(const BigFloat& s, const BigFloat& a, const BigFloatContex
 
     const BigFloat om = ztdetail::zt_one_minus(s);
     const hz_sinfo si = hz_info(s);
-    return hz_drive(ztdetail::zt_guard0(s), ctx, [&](std::size_t want) { return hz_eval(s, om, a, si, want); });
+    std::size_t    g0 = ztdetail::zt_guard0(s);
+    if (si.sd < 1.0) {
+        const hz_plan p0 = hz_choose(si, hz_l2(a), ctx.precision + g0);
+        if (p0.ok) {
+            const double ex = (1.0 - si.sd) * std::log2(std::exp2(hz_l2(a)) + static_cast<double>(p0.N) + 1.0);
+            if (ex > 0.0 && ex < 4096.0) g0 += static_cast<std::size_t>(ex) + 4;
+        }
+    }
+    return hz_drive(g0, ctx, [&](std::size_t want) { return hz_eval(s, om, a, si, want); });
 }
 
 BigFloat lerch_transcendent(const BigFloat& z, const BigFloat& s, const BigFloat& a, const BigFloatContext& ctx) {
@@ -662,6 +857,12 @@ BigFloat lerch_transcendent(const BigFloat& z, const BigFloat& s, const BigFloat
     meth          m     = meth::direct;
     std::uint64_t lev   = 0;
     double        extra = 0.0;
+
+    if (spos && !neg && Ld0 > -hz_ln2 && Ld0 <= -0.0866 && ctx.precision >= 480) {
+        return hz_drive(ztdetail::zt_guard0(s), ctx, [&](std::size_t want) -> zt_val {
+            return lp_dup(ln(z, BigFloatContext(want, RoundingMode::nearest_even)), s, a, want);
+        });
+    }
 
     if (spos && neg && Ld0 > -2.0794415416798357) {                                                  
         m = meth::alt;

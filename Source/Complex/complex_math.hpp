@@ -101,6 +101,8 @@ template <class T, scalar::if_real<T> = 0> Complex<T> polar(const T& r, const T&
     }
 
 FIZMO_CXT_UNARY(exp)
+FIZMO_CXT_UNARY(expm1)
+FIZMO_CXT_UNARY(log1p)
 FIZMO_CXT_UNARY(sqrt)
 FIZMO_CXT_UNARY(cbrt)
 FIZMO_CXT_UNARY(pow2)

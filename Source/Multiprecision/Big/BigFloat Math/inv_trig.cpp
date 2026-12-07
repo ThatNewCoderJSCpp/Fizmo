@@ -17,7 +17,59 @@ std::size_t iv_err_of(const BigFloat& v, std::size_t want, std::size_t lost) {
     return (L > acc) ? (L - acc) : 0;
 }
 
+BigUInt atan_fx(const BigUInt& X, std::size_t N) {
+    const std::size_t xl  = X.bit_length();
+    const std::size_t top = xl > 60 ? xl - 60 : 0;
+    BigUInt           xt  = X;
+    xt.shift_right_mutable(top);
+    const double xd = std::ldexp(static_cast<double>(xt.get_lowest_bits()), static_cast<int>(top) - static_cast<int>(N));
+    std::vector<std::size_t> sched;
+    for (std::size_t q = N; ; q = q / 5 + 24) {
+        sched.push_back(q);
+        if (q <= 64) break;
+    }
+    std::size_t cur = sched.back();
+    BigUInt     y   = BigUInt(static_cast<std::uint64_t>(std::ldexp(std::atan(xd), static_cast<int>(cur))));
+    for (std::size_t idx = sched.size(); idx-- > 0;) {
+        const std::size_t n = sched[idx];
+        if (n > cur) y.shift_left_mutable(n - cur);
+        cur = n;
+        BigUInt xn = X;
+        xn.shift_right_mutable(N - n);
+        BigUInt S, C;
+        tg_sincos_fx(y, n, S, C);
+        const BigUInt xc = fx_mul(xn, C, n);
+        BigUInt       den = fx_mul(xn, S, n);
+        den.add_mutable(C);
+        const bool neg = xc < S;
+        BigUInt    num;
+        if (neg) { num = S; num.sub_mutable(xc); }
+        else     { num = xc; num.sub_mutable(S); }
+        num.shift_left_mutable(n);
+        BigUInt t  = num / den;
+        BigUInt t3 = fx_mul(fx_mul(t, t, n), t, n);
+        t3.div_small_mutable(3);
+        t.sub_mutable(t3);
+        if (!neg)       y.add_mutable(t);
+        else if (t < y) y.sub_mutable(t);
+        else            y = BigUInt::zero();
+    }
+    return y;
+}
+
 BigFloat atan_core(const BigFloat& u0, const BigFloatContext& wc, std::size_t& lost) {
+    const std::int64_t eu = u0.get_exp_base2();
+    const std::size_t  lz = (eu < 0) ? static_cast<std::size_t>(-eu) : 0;
+    if (u0.signbit() || eu > 0 || lz > wc.precision || wc.precision < 64) return atan_core_halving(u0, wc, lost);
+    const std::size_t N = wc.precision + lz + 24;
+    BigUInt X;
+    if (!to_fixed_floor(u0, N, X) || X.is_zero()) return atan_core_halving(u0, wc, lost);
+    BigUInt Y = atan_fx(X, N);
+    lost = 6;
+    return BigFloat(std::move(Y), false, -static_cast<std::int64_t>(N)).rounded(wc);
+}
+
+BigFloat atan_core_halving(const BigFloat& u0, const BigFloatContext& wc, std::size_t& lost) {
     const BigFloat    one = BigFloat::one();
     const std::size_t k   = iv_halvings(wc.precision);
     BigFloat u = u0;

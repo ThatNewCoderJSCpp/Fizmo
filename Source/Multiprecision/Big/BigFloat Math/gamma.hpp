@@ -28,7 +28,7 @@ double gm_term_log2(std::size_t j, double lx);
 
 std::size_t gm_term_prec(std::size_t wprec, std::int64_t eh, double lt, std::size_t G);
 
-static const std::size_t gm_zeta_kbits = 9;   
+static const std::size_t gm_zeta_kbits = 6;   
 static const std::size_t gm_zeta_jmin  = 8;
 
 struct gm_zeta_t {

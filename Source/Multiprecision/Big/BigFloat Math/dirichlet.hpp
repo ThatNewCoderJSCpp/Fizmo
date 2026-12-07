@@ -17,6 +17,8 @@ using ztdetail::zt_val;
 
 inline double dl_lost(double units) { return std::log2(units) + 1.0; }
 
+zt_val dl_beta_em(const BigFloat& s, std::size_t want);
+
 BigFloat dl_omp2(const BigFloat& x, const BigFloatContext& wc);
 
 inline double dl_omp2_units(const BigFloat& x) {

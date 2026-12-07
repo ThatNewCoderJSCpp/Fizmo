@@ -107,13 +107,23 @@ bool round_is_safe(const BigUInt& mag, std::size_t prec, std::size_t err_bits);
 
 typedef BigUInt (*fixed_fn)(std::size_t);
 
+struct fixed_memo {
+    BigFloat     value;
+    std::size_t  prec = 0;
+    RoundingMode mode = RoundingMode::nearest_even;
+};
+
 struct fixed_cache {
     BigUInt     value;
     std::size_t bits;
+    fixed_memo  memo[4];
+    std::size_t memo_next = 0;
     fixed_cache() : value(BigUInt::zero()), bits(0) {}
 };
 
 BigFloat materialize(fixed_fn gen, fixed_cache& cache, bool neg, const BigFloatContext& ctx);
+
+BigFloat materialize_fresh(fixed_fn gen, fixed_cache& cache, const BigFloatContext& ctx);
 
 bool seed(fixed_fn gen, const BigUInt& mag, std::int64_t exponent);
 

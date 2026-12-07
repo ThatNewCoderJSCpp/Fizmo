@@ -131,13 +131,20 @@ private:
 
     BigFloat(raw_tag, BigUInt mag, bool neg, std::int64_t exp, fpclass cls) : m_mag(std::move(mag)), m_exp(exp), m_neg(neg), m_cls(cls) {}
 
-    static std::int64_t add_sat(std::int64_t e, std::int64_t d) noexcept;
+    static std::int64_t add_sat(std::int64_t e, std::int64_t d) noexcept {
+        if (d > 0 && e > (std::numeric_limits<std::int64_t>::max)() - d) return (std::numeric_limits<std::int64_t>::max)();
+        if (d < 0 && e < (std::numeric_limits<std::int64_t>::min)() - d) return (std::numeric_limits<std::int64_t>::min)();
+        return e + d;
+    }
 
     BigFloat& set_finite(BigUInt mag, bool neg, std::int64_t exp);
 
     BigFloat& set_signed(const BigInt& v, std::int64_t exp);
 
     static void round_significand(BigUInt& mag, std::int64_t& exp, bool neg, std::size_t prec, bool sticky, RoundingMode mode);
+#if defined(__SIZEOF_INT128__)
+    static BigFloat finish_u128(unsigned __int128 m, std::int64_t e, bool neg, std::size_t prec, bool sticky, RoundingMode mode);
+#endif
 
     static BigUInt pow5(std::uint64_t n);
 

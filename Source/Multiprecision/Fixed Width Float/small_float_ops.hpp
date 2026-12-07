@@ -9,7 +9,18 @@
 #endif
 
 #ifndef FIZMO_USE_INT128
+#if defined(__SIZEOF_INT128__)
+#define FIZMO_USE_INT128 1
+#else
 #define FIZMO_USE_INT128 0
+#endif
+#endif
+
+#if defined(_MSC_VER) && !defined(__clang__) && defined(_M_X64) && _MSC_VER >= 1925
+#include <intrin.h>
+#define FIZMO_SF_MSVC_X64 1
+#else
+#define FIZMO_SF_MSVC_X64 0
 #endif
 
 namespace fizmo {
@@ -53,6 +64,12 @@ constexpr void mul_wide(std::uint64_t a, std::uint64_t b, std::uint64_t& hi, std
     hi = static_cast<std::uint64_t>(p >> 64);
     lo = static_cast<std::uint64_t>(p);
 #else
+#if FIZMO_SF_MSVC_X64
+    if (!__builtin_is_constant_evaluated()) {
+        lo = _umul128(a, b, &hi);
+        return;
+    }
+#endif
     const std::uint64_t a0 = a & 0xffffffffu, a1 = a >> 32;
     const std::uint64_t b0 = b & 0xffffffffu, b1 = b >> 32;
     const std::uint64_t p00 = a0 * b0;
@@ -65,13 +82,30 @@ constexpr void mul_wide(std::uint64_t a, std::uint64_t b, std::uint64_t& hi, std
 #endif
 }
 
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+inline std::uint64_t div_wide_hw(std::uint64_t hi, std::uint64_t lo, std::uint64_t d, std::uint64_t& rem) noexcept {
+    std::uint64_t q, r;
+    __asm__("divq %4" : "=a"(q), "=d"(r) : "a"(lo), "d"(hi), "rm"(d) : "cc");
+    rem = r;
+    return q;
+}
+#endif
+
 constexpr std::uint64_t div_wide(std::uint64_t hi, std::uint64_t lo, std::uint64_t d, std::uint64_t& rem) noexcept {
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+    if (!__builtin_is_constant_evaluated() && hi < d) return div_wide_hw(hi, lo, d, rem);
+#endif
 #if FIZMO_USE_INT128 && defined(__SIZEOF_INT128__)
     const unsigned __int128 n = (static_cast<unsigned __int128>(hi) << 64) | lo;
     const unsigned __int128 q = n / d;
     rem = static_cast<std::uint64_t>(n - q * d);
     return static_cast<std::uint64_t>(q);
 #else
+#if FIZMO_SF_MSVC_X64
+    if (!__builtin_is_constant_evaluated() && hi < d) {
+        return _udiv128(hi, lo, d, &rem);
+    }
+#endif
     const std::uint64_t b = std::uint64_t(1) << 32;
     const int s = 64 - bit_length(d);
     d <<= s;
@@ -128,6 +162,7 @@ struct small_ops {
     static constexpr bool is_indeterminate(bool n, u64 b) noexcept { return !n && b == indeterminate_bits; }
     static constexpr bool is_unordered(bool n, u64 b) noexcept { return is_nan(n, b) || is_undefined(n, b) || is_indeterminate(n, b); }
     static constexpr bool is_finite(bool n, u64 b) noexcept { return !is_unordered(n, b) && !is_infinite(b); }
+    static constexpr bool is_normal_bits(u64 b) noexcept { return b - hidden < inf_bits - hidden; }
 
     static constexpr sf_value unordered(bool an, u64 a, bool bn, u64 b) noexcept {
         return (is_undefined(an, a) || is_undefined(bn, b))         ? sf_value{ false, undefined_bits }
@@ -177,6 +212,24 @@ struct small_ops {
         return sf_value{ neg, sig };
     }
 
+    static constexpr bool pack_fast(bool neg, u64 sig, long long e, bool sticky, sf_value& out) noexcept {
+        const int L = sfmath::bit_length(sig);
+        if (L > 63) return false;
+        const int       shift = L - 1 - mb;
+        const long long b0    = e + shift + mb + bias;
+        if (b0 < 1 || b0 >= static_cast<long long>(max_biased)) return false;
+        if (shift > 0) {
+            const u64 c = ((sig >> shift) & 1u) | (sticky ? 1u : 0u);
+            sig = (sig + ((u64(1) << (shift - 1)) - 1u) + c) >> shift;
+        } else {
+            sig <<= -shift;
+        }
+        const u64 bits = (static_cast<u64>(b0 - 1) << MB) + sig;
+        if (bits >= inf_bits) return false;
+        out = sf_value{ neg, bits };
+        return true;
+    }
+
     static constexpr sf_value pack_wide(bool neg, u64 hi, u64 lo, long long e, bool sticky) noexcept {
         if (hi == 0) return pack(neg, lo, e, sticky);
         const int s = sfmath::bit_length(hi) + 1;
@@ -192,6 +245,41 @@ struct small_ops {
     }
 
     static constexpr sf_value add(bool an, u64 a, bool bn, u64 b) noexcept {
+        if (is_normal_bits(a) & is_normal_bits(b)) {
+            const bool swap = a < b;
+            const u64  x    = swap ? b : a;
+            const u64  y    = swap ? a : b;
+            const bool sx   = swap ? bn : an;
+            const bool sy   = swap ? an : bn;
+            const long long ex = static_cast<long long>(x >> MB);
+            const long long d  = ex - static_cast<long long>(y >> MB);
+            const u64  A = ((x & frac_mask) | hidden) << guard;
+            u64        B = ((y & frac_mask) | hidden) << guard;
+            const int  dd = d > 63 ? 63 : static_cast<int>(d);
+            const u64  Bs = B >> dd;
+            B = Bs | (((Bs << dd) != B) ? 1u : 0u);
+            const long long e = ex - bias - mb - guard;
+            if (sx == sy || d >= 2) {
+                const u64 S     = (sx == sy) ? A + B : A - B;
+                const int top   = static_cast<int>(S >> (guard + precision)) - static_cast<int>((S >> (guard + precision - 1)) == 0u);
+                const int shift = guard + top;
+                const long long b0 = ex + top;
+                const u64 c    = (S >> shift) & 1u;
+                const u64 sig  = (S + ((u64(1) << (shift - 1)) - 1u) + c) >> shift;
+                const u64 bits = (static_cast<u64>(b0 - 1) << MB) + sig;
+                if (b0 >= 1 && b0 < static_cast<long long>(max_biased) && bits < inf_bits) return sf_value{ sx, bits };
+                return pack(sx, S, e, false);
+            }
+            const u64  S = A - B;
+            if (S == 0) return sf_value{ false, 0 };
+            sf_value r{ false, 0 };
+            if (pack_fast(sx, S, e, false, r)) return r;
+            return pack(sx, S, e, false);
+        }
+        return add_general(an, a, bn, b);
+    }
+
+    static constexpr sf_value add_general(bool an, u64 a, bool bn, u64 b) noexcept {
         if (is_unordered(an, a) || is_unordered(bn, b)) return unordered(an, a, bn, b);
         if (is_infinite(a) || is_infinite(b)) {
             if (is_infinite(a) && is_infinite(b) && an != bn) return sf_value{ false, indeterminate_bits };
@@ -235,6 +323,40 @@ struct small_ops {
     }
 
     static constexpr sf_value mul(bool an, u64 a, bool bn, u64 b) noexcept {
+        if (is_normal_bits(a) & is_normal_bits(b)) {
+            const bool sr = an != bn;
+            const u64  ma = (a & frac_mask) | hidden;
+            const u64  mv = (b & frac_mask) | hidden;
+            const long long e = static_cast<long long>(a >> MB) + static_cast<long long>(b >> MB) - 2 * (bias + mb);
+#if FIZMO_USE_INT128 && defined(__SIZEOF_INT128__)
+            {
+                const unsigned __int128 p   = static_cast<unsigned __int128>(ma) * mv;
+                const bool              top = (static_cast<u64>(p >> (2 * precision - 1)) & 1u) != 0;
+                const u64 c0  = static_cast<u64>(p >> (precision - 1)) & 1u;
+                const u64 c1  = static_cast<u64>(p >> precision) & 1u;
+                const u64 s0  = static_cast<u64>((p + ((u64(1) << (precision - 2)) - 1u) + c0) >> (precision - 1));
+                const u64 s1  = static_cast<u64>((p + ((u64(1) << (precision - 1)) - 1u) + c1) >> precision);
+                const u64 sig = top ? s1 : s0;
+                const long long b0   = e + (precision - 1) + (top ? 1 : 0) + mb + bias;
+                const u64       bits = (static_cast<u64>(b0 - 1) << MB) + sig;
+                if (b0 >= 1 && b0 < static_cast<long long>(max_biased) && bits < inf_bits) return sf_value{ sr, bits };
+            }
+#endif
+            u64 hi = 0, lo = 0;
+            sfmath::mul_wide(ma, mv, hi, lo);
+            const int s = sfmath::bit_length(hi) + 1;
+            if (hi != 0 && s < 64) {
+                const u64  sig = (hi << (64 - s)) | (lo >> s);
+                const bool st  = (lo & sfmath::low_mask(s)) != 0;
+                sf_value r{ false, 0 };
+                if (pack_fast(sr, sig, e + s, st, r)) return r;
+            }
+            return pack_wide(sr, hi, lo, e, false);
+        }
+        return mul_general(an, a, bn, b);
+    }
+
+    static constexpr sf_value mul_general(bool an, u64 a, bool bn, u64 b) noexcept {
         if (is_unordered(an, a) || is_unordered(bn, b)) return unordered(an, a, bn, b);
         const bool sr = an != bn;
         if (is_infinite(a)) return b == 0 ? sf_value{ false, indeterminate_bits } : sf_value{ sr, inf_bits };
@@ -250,6 +372,22 @@ struct small_ops {
     }
 
     static constexpr sf_value div(bool an, u64 a, bool bn, u64 b) noexcept {
+        if (is_normal_bits(a) & is_normal_bits(b)) {
+            const bool sr = an != bn;
+            const u64  ma = (a & frac_mask) | hidden;
+            const u64  mv = (b & frac_mask) | hidden;
+            const int  k  = precision + 2;
+            const long long e = static_cast<long long>(a >> MB) - static_cast<long long>(b >> MB) - k;
+            u64 rem = 0;
+            const u64 q = sfmath::div_wide(k >= 64 ? ma : (ma >> (64 - k)), ma << k, mv, rem);
+            sf_value r{ false, 0 };
+            if (pack_fast(sr, q, e, rem != 0, r)) return r;
+            return pack(sr, q, e, rem != 0);
+        }
+        return div_general(an, a, bn, b);
+    }
+
+    static constexpr sf_value div_general(bool an, u64 a, bool bn, u64 b) noexcept {
         if (is_unordered(an, a) || is_unordered(bn, b)) return unordered(an, a, bn, b);
         const bool sr = an != bn;
         if (b == 0) return a == 0 ? sf_value{ false, indeterminate_bits } : sf_value{ false, undefined_bits };
@@ -268,18 +406,26 @@ struct small_ops {
     }
 
     static constexpr bool equal(bool an, u64 a, bool bn, u64 b) noexcept {
+        if (is_normal_bits(a) & is_normal_bits(b)) return an == bn && a == b;
         if (is_unordered(an, a) || is_unordered(bn, b)) return false;
         if (a == 0 && b == 0) return true;
         return an == bn && a == b;
     }
 
     static constexpr bool less(bool an, u64 a, bool bn, u64 b) noexcept {
+        if (is_normal_bits(a) & is_normal_bits(b)) return (an != bn) ? an : (an ? (a > b) : (a < b));
         if (is_unordered(an, a) || is_unordered(bn, b)) return false;
         if (an && is_infinite(a)) return !(bn && is_infinite(b));
         if (!bn && is_infinite(b)) return !(!an && is_infinite(a));
         if ((!an && is_infinite(a)) || (bn && is_infinite(b))) return false;
         if (an != bn) return !(a == 0 && b == 0) && an;
         return an ? (a > b) : (a < b);
+    }
+
+    static constexpr bool less_equal(bool an, u64 a, bool bn, u64 b) noexcept {
+        if (is_normal_bits(a) & is_normal_bits(b)) return (an != bn) ? an : (an ? (a >= b) : (a <= b));
+        if (is_unordered(an, a) || is_unordered(bn, b)) return false;
+        return less(an, a, bn, b) || equal(an, a, bn, b);
     }
 };
 

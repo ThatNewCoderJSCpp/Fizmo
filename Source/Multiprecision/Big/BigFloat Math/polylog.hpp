@@ -62,6 +62,8 @@ struct pl_acc {
 
     void add(const BigFloat& t, double e, double sw);
 
+    void add_log(const BigFloat& t, double le, double sw);
+
     zt_val finish(const BigFloat& S, const BigFloatContext& wc, double ltail) const;
 };
 

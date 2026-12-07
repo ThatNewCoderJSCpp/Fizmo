@@ -316,32 +316,111 @@ std::uint64_t BigUInt::divmod_small_mutable(std::uint64_t d) noexcept {
     if (n == 1) {
         const std::uint64_t v = m_data[0];
         m_data[0] = v / d;
-        trim();
         return v % d;
     }
-    const unsigned      sh = static_cast<unsigned>(clz64(d));
-    const std::uint64_t dn = d << sh;
-    std::uint64_t       junk;
-    const std::uint64_t inv = budetail::div_wide(~dn, ~std::uint64_t(0), dn, junk);
-    std::uint64_t       r   = (sh == 0) ? 0 : (m_data[n - 1] >> (64 - sh));
+    if (n <= 3) {
+        std::uint64_t r = 0;
+        for (std::size_t i = n; i > 0; --i) m_data[i - 1] = budetail::div_wide(r, m_data[i - 1], d, r);
+        trim();
+        return r;
+    }
+    const mdetail::small_div sd = mdetail::make_small_div(d);
+    const std::uint64_t r = mdetail::divrem_1(m_data.data(), m_data.data(), n, sd);
+    trim();
+    return r;
+}
 
-    for (std::size_t i = n; i > 0; --i) {
-        const std::uint64_t cur = m_data[i - 1];
-        const std::uint64_t nlo = (sh == 0) ? cur : ((cur << sh) | ((i > 1) ? (m_data[i - 2] >> (64 - sh)) : 0));
-        std::uint64_t q1, q0;
-        mdetail::mul_wide64(inv, r, q1, q0);
-        const std::uint64_t t0 = q0 + nlo;
-        q1 += r + 1 + ((t0 < q0) ? 1u : 0u);
-        q0 = t0;
-        std::uint64_t rr = nlo - q1 * dn;
-        if (rr > q0) { --q1; rr += dn; }
-        if (rr >= dn) { ++q1; rr -= dn; }
-        m_data[i - 1] = q1;
-        r = rr;
+std::uint64_t BigUInt::divmod_small_mutable(const SmallDivisor& d) noexcept {
+    if (m_data.empty()) return no_remainder;
+    const std::uint64_t dv = d.value();
+    if (dv == 1) return 0;
+    const std::size_t n = m_data.size();
+    if (n == 1) {
+        const std::uint64_t v = m_data[0];
+        m_data[0] = v / dv;
+        return v % dv;
+    }
+    const std::uint64_t r = mdetail::divrem_1_flat(m_data.data(), m_data.data(), n, d.detail());
+    trim();
+    return r;
+}
+
+auto BigUInt::addmul_small_mutable(const BigUInt& x, std::uint64_t m) -> BigUInt& {
+    if (m_data.empty() || x.m_data.empty()) { set_undefined(); return *this; }
+    if (m == 0 || x.is_zero()) return *this;
+    if (&x == this) { const BigUInt t(x); return addmul_small_mutable(t, m); }
+    const std::size_t xn = x.m_data.size();
+    const std::size_t n  = m_data.size();
+    const std::size_t mx = (n > xn) ? n : xn;
+    if (!grow_to(mx)) return *this;
+    std::uint64_t c = mdetail::addmul_1(m_data.data(), x.m_data.data(), xn, m);
+    if (xn < mx) c = mdetail::add_1(m_data.data() + xn, m_data.data() + xn, mx - xn, c);
+    if (c != 0) push_limb(c);
+    return *this;
+}
+
+auto BigUInt::submul_small_mutable(const BigUInt& x, std::uint64_t m) noexcept -> BigUInt& {
+    if (m_data.empty() || x.m_data.empty()) { set_undefined(); return *this; }
+    if (m == 0 || x.is_zero()) return *this;
+    const std::size_t xn = x.m_data.size();
+    const std::size_t n  = m_data.size();
+    if (&x == this || n < xn) {
+        if (&x == this && m == 1) { set_zero(); return *this; }
+        set_undefined();
+        return *this;
+    }
+    std::uint64_t b = mdetail::submul_1(m_data.data(), x.m_data.data(), xn, m);
+    if (xn < n) b = mdetail::sub_1(m_data.data() + xn, m_data.data() + xn, n - xn, b);
+    if (b != 0) { set_undefined(); return *this; }
+    trim();
+    return *this;
+}
+
+auto BigUInt::add_shifted_right_mutable(const BigUInt& x, std::size_t bits) -> BigUInt& {
+    if (m_data.empty() || x.m_data.empty()) { set_undefined(); return *this; }
+    if (&x == this) { const BigUInt t(x); return add_shifted_right_mutable(t, bits); }
+    const std::size_t xn = x.m_data.size();
+    const std::size_t k  = bits / 64;
+    if (k >= xn) return *this;
+    const unsigned    sh = static_cast<unsigned>(bits % 64);
+    const std::size_t ln = xn - k;
+    const std::size_t n  = m_data.size();
+    const std::size_t mx = (n > ln) ? n : ln;
+    if (!grow_to(mx)) return *this;
+    const std::uint64_t* xs = x.m_data.data() + k;
+    std::uint64_t*       d  = m_data.data();
+    std::uint64_t        c  = 0;
+
+    if (sh == 0) {
+        c = mdetail::add_n(d, d, xs, ln);
+    } else {
+        const unsigned ls = 64u - sh;
+        for (std::size_t i = 0; i < ln; ++i) {
+            const std::uint64_t w  = (xs[i] >> sh) | ((i + 1 < ln) ? (xs[i + 1] << ls) : std::uint64_t(0));
+            const std::uint64_t a  = d[i];
+            const std::uint64_t s1 = a + w;
+            const std::uint64_t k1 = (s1 < a) ? 1u : 0u;
+            const std::uint64_t s2 = s1 + c;
+            c = k1 | ((s2 < s1) ? 1u : 0u);
+            d[i] = s2;
+        }
     }
 
+    if (ln < mx) c = mdetail::add_1(d + ln, d + ln, mx - ln, c);
+    if (c != 0) push_limb(c);
     trim();
-    return r >> sh;
+    return *this;
+}
+
+std::uint64_t BigUInt::mul_div_small_mutable(std::uint64_t p, const SmallDivisor& q) {
+    if (m_data.empty()) return no_remainder;
+    if (p == 0) { set_zero(); return 0; }
+    const std::size_t n = m_data.size();
+    const std::uint64_t c = mdetail::mul_1(m_data.data(), m_data.data(), n, p);
+    if (c != 0 && !push_limb(c)) return no_remainder;
+    const std::uint64_t r = mdetail::divrem_1(m_data.data(), m_data.data(), m_data.size(), q.detail());
+    trim();
+    return r;
 }
 
 auto BigUInt::mod_small_mutable(std::uint64_t d) noexcept -> BigUInt& {
@@ -374,12 +453,25 @@ auto BigUInt::add_mutable(const BigUInt& o) -> BigUInt& {
 auto BigUInt::sub_mutable(const BigUInt& o) noexcept -> BigUInt& {
     if (m_data.empty() || o.m_data.empty()) { set_undefined(); return *this; }
     if (&o == this) { set_zero(); return *this; }
-    if (compare(o) < 0) { set_undefined(); return *this; }
     const std::size_t an = m_data.size();
     const std::size_t bn = o.m_data.size();
+    if (an < bn) { set_undefined(); return *this; }
     std::uint64_t borrow = mdetail::sub_n(m_data.data(), m_data.data(), o.m_data.data(), bn);
     if (bn < an) borrow = mdetail::sub_1(m_data.data() + bn, m_data.data() + bn, an - bn, borrow);
-    (void)borrow;
+    if (borrow != 0) { set_undefined(); return *this; }
+    trim();
+    return *this;
+}
+
+auto BigUInt::rsub_mutable(const BigUInt& o) -> BigUInt& {
+    if (m_data.empty() || o.m_data.empty()) { set_undefined(); return *this; }
+    if (&o == this) { set_zero(); return *this; }
+    const std::size_t an = m_data.size();
+    const std::size_t bn = o.m_data.size();
+    if (bn < an) { set_undefined(); return *this; }
+    if (!grow_to(bn)) return *this;
+    const std::uint64_t borrow = mdetail::sub_n(m_data.data(), o.m_data.data(), m_data.data(), bn);
+    if (borrow != 0) { set_undefined(); return *this; }
     trim();
     return *this;
 }
@@ -389,28 +481,22 @@ auto BigUInt::shift_left_mutable(std::size_t n) -> BigUInt& {
     if (n == 0 || is_zero()) return *this;
     const std::size_t limbs = n / 64;
     if (limbs >= max_limbs) { set_undefined(); return *this; }
-    const unsigned      bits = static_cast<unsigned>(n % 64);
-    const std::size_t   old  = m_data.size();
-    const std::uint64_t top  = m_data[old - 1];
+    const unsigned      bits  = static_cast<unsigned>(n % 64);
+    const std::size_t   old   = m_data.size();
+    const std::uint64_t top   = m_data[old - 1];
     const std::size_t   extra = (bits != 0 && (top >> (64 - bits)) != 0) ? 1u : 0u;
-    const std::size_t   nsz  = old + limbs + extra;
+    const std::size_t   nsz   = old + limbs + extra;
     if (!grow_to(nsz)) return *this;
+    std::uint64_t* d = m_data.data();
 
     if (bits == 0) {
-        for (std::size_t j = nsz; j > limbs; --j) m_data[j - 1] = m_data[j - 1 - limbs];
+        for (std::size_t j = old; j > 0; --j) d[j - 1 + limbs] = d[j - 1];
     } else {
-        const unsigned rs = 64 - bits;
-
-        for (std::size_t j = nsz; j > limbs; --j) {
-            const std::size_t   k  = j - 1 - limbs;
-            const std::uint64_t hi = (k < old) ? (m_data[k] << bits) : std::uint64_t(0);
-            const std::uint64_t lo = (k >= 1)  ? (m_data[k - 1] >> rs) : std::uint64_t(0);
-            m_data[j - 1] = hi | lo;
-        }
+        const std::uint64_t hi = mdetail::lshift_limbs(d + limbs, d, old, bits);
+        if (extra) d[old + limbs] = hi;
     }
 
-    for (std::size_t j = 0; j < limbs; ++j) m_data[j] = 0;
-    trim();
+    for (std::size_t j = 0; j < limbs; ++j) d[j] = 0;
     return *this;
 }
 
@@ -422,22 +508,16 @@ auto BigUInt::shift_right_mutable(std::size_t n) noexcept -> BigUInt& {
     if (limbs >= old) { set_limb_unchecked(0); return *this; }
     const unsigned    bits = static_cast<unsigned>(n % 64);
     const std::size_t nsz  = old - limbs;
+    std::uint64_t*    d    = m_data.data();
 
     if (bits == 0) {
-        for (std::size_t j = 0; j < nsz; ++j) m_data[j] = m_data[j + limbs];
+        if (limbs != 0) for (std::size_t j = 0; j < nsz; ++j) d[j] = d[j + limbs];
     } else {
-        const unsigned ls = 64 - bits;
-
-        for (std::size_t j = 0; j < nsz; ++j) {
-            const std::size_t   k  = j + limbs;
-            const std::uint64_t lo = m_data[k] >> bits;
-            const std::uint64_t hi = (k + 1 < old) ? (m_data[k + 1] << ls) : std::uint64_t(0);
-            m_data[j] = lo | hi;
-        }
+        mdetail::rshift_limbs(d, d + limbs, nsz, bits);
     }
 
     m_data.set_size_unchecked(nsz);
-    trim();
+    if (nsz > 1 && d[nsz - 1] == 0) trim();
     return *this;
 }
 

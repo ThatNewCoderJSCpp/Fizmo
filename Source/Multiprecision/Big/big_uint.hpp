@@ -26,7 +26,7 @@ namespace multiprecision {
 
 namespace budetail {
 
-using limb_vec = collections::SmallVector<std::uint64_t, 4>;
+using limb_vec = collections::SmallVector<std::uint64_t, 8>;
 constexpr std::uint64_t mask32 = 0xFFFFFFFFull;
 
 template <class T>
@@ -95,6 +95,18 @@ small_arg as_small(T v) noexcept { small_arg s; s.mag = limb_abs(v, s.neg); retu
 
 
 } // namespace budetail
+
+class SmallDivisor {
+private:
+    mdetail::small_div m_div;
+
+public:
+    SmallDivisor() noexcept = default;
+    explicit SmallDivisor(std::uint64_t d) noexcept : m_div(mdetail::make_small_div(d == 0 ? 1 : d)) {}
+
+    std::uint64_t value() const noexcept { return m_div.d; }
+    const mdetail::small_div& detail() const noexcept { return m_div; }
+};
 
 class BigUInt {
 private:
@@ -256,6 +268,12 @@ public:
     static BigUInt zero() { return BigUInt(); }
     static BigUInt one() { return BigUInt(std::uint64_t(1)); }
 
+    static BigUInt from_two_limbs(std::uint64_t lo, std::uint64_t hi) {
+        BigUInt r(lo);
+        if (hi != 0) r.m_data.push_back(hi);
+        return r;
+    }
+
     static BigUInt undefined() {
         BigUInt r;
         r.set_undefined();
@@ -347,6 +365,25 @@ public:
     }
 
     BigUInt& mod_small_mutable(std::uint64_t d) noexcept;
+
+    std::uint64_t divmod_small_mutable(const SmallDivisor& d) noexcept;
+
+    BigUInt& div_small_mutable(const SmallDivisor& d) noexcept {
+        divmod_small_mutable(d);
+        return *this;
+    }
+
+    BigUInt& addmul_small_mutable(const BigUInt& x, std::uint64_t m);
+
+    BigUInt& submul_small_mutable(const BigUInt& x, std::uint64_t m) noexcept;
+
+    BigUInt& add_shifted_right_mutable(const BigUInt& x, std::size_t bits);
+
+    BigUInt& rsub_mutable(const BigUInt& o);
+
+    std::uint64_t mul_div_small_mutable(std::uint64_t p, const SmallDivisor& q);
+
+    std::uint64_t mul_div_small_mutable(std::uint64_t p, std::uint64_t q) { return mul_div_small_mutable(p, SmallDivisor(q)); }
 
 public:
     BigUInt add_small(std::uint64_t v) const &  { BigUInt r(*this); r.add_small_mutable(v); return r; }

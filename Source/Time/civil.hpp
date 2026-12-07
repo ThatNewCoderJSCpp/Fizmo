@@ -7,11 +7,30 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
+#include <optional>
 #include <string>
+#include <string_view>
+
+#if !defined(OS_WINDOWS) && !defined(_WIN32)
+#include <time.h>
+#endif
+
+#if defined(__cplusplus) && __cplusplus >= 202002L && ((defined(__cpp_lib_chrono) && __cpp_lib_chrono >= 201907L) || (defined(_GLIBCXX_RELEASE) && _GLIBCXX_RELEASE >= 13))
+#define FIZMO_TIME_HAS_TZDB 1
+#endif
 
 namespace fizmo {
 namespace time {
+
+#ifdef OS_WINDOWS
+namespace detail {
+
+std::uint64_t windows_filetime_now() noexcept;
+
+} // namespace detail
+#endif
 
 struct CivilDate {
     std::int64_t year  = 1970;
@@ -212,33 +231,141 @@ inline std::int64_t steady_nanoseconds() noexcept {
     return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
-inline int local_utc_offset_seconds(std::int64_t unix_seconds) noexcept {
-    const std::time_t t = static_cast<std::time_t>(unix_seconds);
-    std::tm           local{};
-    std::tm           utc{};
-#if defined(_WIN32)
-    if (localtime_s(&local, &t) != 0 || gmtime_s(&utc, &t) != 0) return 0;
+struct UnixTime {
+    std::int64_t seconds     = 0;
+    std::int32_t nanoseconds = 0;
+};
+
+inline UnixTime system_unix_time() noexcept {
+    UnixTime out;
+#if defined(OS_WINDOWS)
+    const std::uint64_t ticks = detail::windows_filetime_now();
+    out.seconds     = static_cast<std::int64_t>(ticks / 10000000ULL) - 11644473600LL;
+    out.nanoseconds = static_cast<std::int32_t>((ticks % 10000000ULL) * 100ULL);
+#elif !defined(_WIN32) && defined(CLOCK_REALTIME)
+    timespec ts{};
+    if (clock_gettime(CLOCK_REALTIME, &ts) == 0) {
+        out.seconds     = static_cast<std::int64_t>(ts.tv_sec);
+        out.nanoseconds = static_cast<std::int32_t>(ts.tv_nsec);
+        return out;
+    }
+    const auto d = std::chrono::system_clock::now().time_since_epoch();
+    const auto s = std::chrono::floor<std::chrono::seconds>(d);
+    out.seconds     = static_cast<std::int64_t>(s.count());
+    out.nanoseconds = static_cast<std::int32_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(d - s).count());
 #else
-    if (localtime_r(&t, &local) == nullptr || gmtime_r(&t, &utc) == nullptr) return 0;
+    const auto d = std::chrono::system_clock::now().time_since_epoch();
+    const auto s = std::chrono::floor<std::chrono::seconds>(d);
+    out.seconds     = static_cast<std::int64_t>(s.count());
+    out.nanoseconds = static_cast<std::int32_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(d - s).count());
 #endif
-    const std::int64_t ld = days_from_civil(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday);
-    const std::int64_t ud = days_from_civil(utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday);
+    return out;
+}
+
+#ifdef FIZMO_TIME_HAS_TZDB
+namespace tzdetail {
+
+inline const std::chrono::time_zone* local_zone() {
+    if (const char* tz = std::getenv("TZ"); tz && *tz) {
+        std::string_view name(tz);
+        if (name.front() == ':') name.remove_prefix(1);
+        try {
+            if (const std::chrono::time_zone* z = std::chrono::locate_zone(name)) return z;
+        } catch (...) {
+            return nullptr;
+        }
+    }
+    return std::chrono::current_zone();
+}
+
+} // namespace tzdetail
+#endif
+
+namespace tzdetail {
+
+inline std::optional<int> os_local_offset(std::int64_t unix_seconds) noexcept {
+    const std::time_t t = static_cast<std::time_t>(unix_seconds);
+    if (static_cast<std::int64_t>(t) != unix_seconds) return std::nullopt;
+    std::tm local{};
+    std::tm utc{};
+#if defined(_WIN32)
+    if (localtime_s(&local, &t) != 0 || gmtime_s(&utc, &t) != 0) return std::nullopt;
+#else
+    if (localtime_r(&t, &local) == nullptr || gmtime_r(&t, &utc) == nullptr) return std::nullopt;
+#endif
+    const std::int64_t ld = days_from_civil(static_cast<std::int64_t>(local.tm_year) + 1900, local.tm_mon + 1, local.tm_mday);
+    const std::int64_t ud = days_from_civil(static_cast<std::int64_t>(utc.tm_year) + 1900, utc.tm_mon + 1, utc.tm_mday);
     const std::int64_t ls = ld * 86400 + local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec;
     const std::int64_t us = ud * 86400 + utc.tm_hour * 3600 + utc.tm_min * 60 + utc.tm_sec;
     return static_cast<int>(ls - us);
 }
 
-inline std::string local_zone_name(std::int64_t unix_seconds) {
+inline std::optional<std::string> os_zone_name(std::int64_t unix_seconds) {
     const std::time_t t = static_cast<std::time_t>(unix_seconds);
-    std::tm           local{};
+    if (static_cast<std::int64_t>(t) != unix_seconds) return std::nullopt;
+    std::tm local{};
 #if defined(_WIN32)
-    if (localtime_s(&local, &t) != 0) return std::string();
+    if (localtime_s(&local, &t) != 0) return std::nullopt;
 #else
-    if (localtime_r(&t, &local) == nullptr) return std::string();
+    if (localtime_r(&t, &local) == nullptr) return std::nullopt;
 #endif
     char buf[64] = {0};
     const std::size_t n = std::strftime(buf, sizeof(buf), "%Z", &local);
     return std::string(buf, n);
+}
+
+inline std::optional<int> tzdb_local_offset(std::int64_t unix_seconds) noexcept {
+#ifdef FIZMO_TIME_HAS_TZDB
+    try {
+        if (const std::chrono::time_zone* zone = local_zone()) {
+            return static_cast<int>(zone->get_info(std::chrono::sys_seconds(std::chrono::seconds(unix_seconds))).offset.count());
+        }
+    } catch (...) {
+    }
+#endif
+    (void)unix_seconds;
+    return std::nullopt;
+}
+
+inline std::optional<std::string> tzdb_zone_name(std::int64_t unix_seconds) {
+#ifdef FIZMO_TIME_HAS_TZDB
+    try {
+        if (const std::chrono::time_zone* zone = local_zone()) return zone->get_info(std::chrono::sys_seconds(std::chrono::seconds(unix_seconds))).abbrev;
+    } catch (...) {
+    }
+#endif
+    (void)unix_seconds;
+    return std::nullopt;
+}
+
+} // namespace tzdetail
+
+inline std::optional<int> try_local_utc_offset_seconds(std::int64_t unix_seconds) noexcept {
+#if defined(_WIN32)
+    if (const std::optional<int> v = tzdetail::tzdb_local_offset(unix_seconds)) return v;
+    return tzdetail::os_local_offset(unix_seconds);
+#else
+    if (const std::optional<int> v = tzdetail::os_local_offset(unix_seconds)) return v;
+    return tzdetail::tzdb_local_offset(unix_seconds);
+#endif
+}
+
+inline std::optional<std::string> try_local_zone_name(std::int64_t unix_seconds) {
+#if defined(_WIN32)
+    if (std::optional<std::string> v = tzdetail::tzdb_zone_name(unix_seconds)) return v;
+    return tzdetail::os_zone_name(unix_seconds);
+#else
+    if (std::optional<std::string> v = tzdetail::os_zone_name(unix_seconds)) return v;
+    return tzdetail::tzdb_zone_name(unix_seconds);
+#endif
+}
+
+inline int local_utc_offset_seconds(std::int64_t unix_seconds) noexcept {
+    return try_local_utc_offset_seconds(unix_seconds).value_or(0);
+}
+
+inline std::string local_zone_name(std::int64_t unix_seconds) {
+    return try_local_zone_name(unix_seconds).value_or(std::string());
 }
 
 inline bool sleep_for_nanoseconds(std::int64_t ns) noexcept {
