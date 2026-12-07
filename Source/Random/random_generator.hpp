@@ -4,6 +4,7 @@
 #include "random_mp.hpp"
 #include "random_text.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -98,6 +99,50 @@ public:
     template <typename F>
     typename std::enable_if<std::is_floating_point<F>::value || detail::is_floatmp_type<F>::value, F>::type random_unit() {
         return random_real<F>(F(0), F(1));
+    }
+
+    template <typename F>
+    typename std::enable_if<std::is_floating_point<F>::value, F>::type random_real_inclusive(F a, F b) {
+        if (a == b) return a;
+        if (b < a) std::swap(a, b);
+        const int p = std::numeric_limits<F>::digits < 62 ? std::numeric_limits<F>::digits : 62;
+        std::uniform_int_distribution<std::uint64_t> dist(0, std::uint64_t(1) << p);
+        const F u = std::ldexp(static_cast<F>(dist(m_engine)), -p);
+        F out = a + (b - a) * u;
+        if (out > b) out = b;
+        if (out < a) out = a;
+        return out;
+    }
+
+    template <typename F>
+    typename std::enable_if<detail::is_floatmp_type<F>::value, F>::type random_real_inclusive(const F& a, const F& b) {
+        const multiprecision::BigFloat fa(a), fb(b);
+        if (!fa.is_finite() || !fb.is_finite()) throw std::domain_error("RandomGenerator::random_real_inclusive: bounds must be finite");
+        if (fa == fb) return a;
+        const bool swap = fb < fa;
+        const multiprecision::BigFloat& lo = swap ? fb : fa;
+        const multiprecision::BigFloat& hi = swap ? fa : fb;
+        const std::size_t p = F::mantissa_bits + 1;
+        const multiprecision::BigUInt span = multiprecision::BigUInt::one().shifted_left(p);
+        multiprecision::BigUInt k;
+        for (;;) {
+            k = random_bits(p + 1);
+            if (k.compare(span) <= 0) break;
+        }
+        const multiprecision::BigFloat u(k, false, -static_cast<std::int64_t>(p));
+        const multiprecision::BigFloatContext ctx(p + 64);
+        const multiprecision::BigFloat r = multiprecision::BigFloat::add(lo, multiprecision::BigFloat::mul(multiprecision::BigFloat::sub(hi, lo, ctx), u, ctx), ctx);
+        F out = static_cast<F>(r);
+        const F flo = static_cast<F>(lo);
+        const F fhi = static_cast<F>(hi);
+        if (fhi < out) out = fhi;
+        if (out < flo) out = flo;
+        return out;
+    }
+
+    template <typename F>
+    typename std::enable_if<std::is_floating_point<F>::value || detail::is_floatmp_type<F>::value, F>::type random_unit_inclusive() {
+        return random_real_inclusive<F>(F(0), F(1));
     }
 
     bool random_bool() { return (m_engine() >> 63) != 0; }

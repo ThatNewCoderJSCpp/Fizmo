@@ -172,6 +172,29 @@ ExactBinary uniform_floor(const ExactBinary& a, const ExactBinary& b, const Bina
     }
 }
 
+ExactBinary uniform_nearest(const ExactBinary& a, const ExactBinary& b, const BinaryFormat& fmt) {
+    const ExactBinary width = exact_add(b, exact_neg(a));
+    std::size_t k = std::max<std::size_t>(64, fmt.precision + 16);
+    multiprecision::BigUInt r = random_biguint_bits(k);
+
+    for (;;) {
+        const ExactBinary step = make_exact(width.mantissa, width.exponent - static_cast<std::int64_t>(k));
+        const ExactBinary low  = exact_add(a, exact_mul(step, make_exact(multiprecision::BigInt(r), 0)));
+        const ExactBinary high = exact_add(low, step);
+        const ExactBinary f    = floor_to_format(low, fmt);
+        ExactBinary up;
+        if (next_up(f, fmt, up)) {
+            const ExactBinary sum = exact_add(f, up);
+            const ExactBinary mid = make_exact(sum.mantissa, sum.exponent - 1);
+            if (exact_compare(high, mid) <= 0) return f;
+            if (exact_compare(low, mid) >= 0 && exact_compare(high, up) <= 0) return up;
+        }
+        r.shift_left_mutable(32);
+        r += multiprecision::BigUInt(static_cast<std::uint64_t>(random_int<std::uint32_t>()));
+        k += 32;
+    }
+}
+
 } // namespace detail
 
 multiprecision::BigFloat random_real(const multiprecision::BigFloat& a, const multiprecision::BigFloat& b, std::size_t precision) {
@@ -185,6 +208,19 @@ multiprecision::BigFloat random_real(const multiprecision::BigFloat& a, const mu
     p = std::max(p, hi.mantissa.bit_length());
     const detail::BinaryFormat fmt { p, detail::kUnboundedQuantum };
     return detail::exact_to_bigfloat(detail::uniform_floor(lo, hi, fmt));
+}
+
+multiprecision::BigFloat random_real_inclusive(const multiprecision::BigFloat& a, const multiprecision::BigFloat& b, std::size_t precision) {
+    if (!a.is_finite() || !b.is_finite()) throw std::domain_error("random_real_inclusive: bounds must be finite");
+    if (a == b) return a;
+    const bool swap = b < a;
+    const detail::ExactBinary lo = detail::exact_from(swap ? b : a);
+    const detail::ExactBinary hi = detail::exact_from(swap ? a : b);
+    std::size_t p = std::max<std::size_t>(precision, 2);
+    p = std::max(p, lo.mantissa.bit_length());
+    p = std::max(p, hi.mantissa.bit_length());
+    const detail::BinaryFormat fmt { p, detail::kUnboundedQuantum };
+    return detail::exact_to_bigfloat(detail::uniform_nearest(lo, hi, fmt));
 }
 
 } // namespace fizmo

@@ -50,8 +50,8 @@ std::size_t bf_first_set_from(const BigUInt& m, std::size_t pos) noexcept {
     std::size_t          i = pos / 64;
     if (i >= n) return n * 64;
     std::uint64_t w = d[i] >> (pos % 64);
-    if (w != 0) return pos + static_cast<std::size_t>(__builtin_ctzll(w));
-    for (++i; i < n; ++i) if (d[i] != 0) return i * 64 + static_cast<std::size_t>(__builtin_ctzll(d[i]));
+    if (w != 0) return pos + static_cast<std::size_t>(mdetail::ctz_limb(w));
+    for (++i; i < n; ++i) if (d[i] != 0) return i * 64 + static_cast<std::size_t>(mdetail::ctz_limb(d[i]));
     return n * 64;
 }
 
@@ -61,8 +61,8 @@ std::size_t bf_first_clear_from(const BigUInt& m, std::size_t pos) noexcept {
     std::size_t          i = pos / 64;
     if (i >= n) return pos;
     std::uint64_t w = ~d[i] >> (pos % 64);
-    if (w != 0) return pos + static_cast<std::size_t>(__builtin_ctzll(w));
-    for (++i; i < n; ++i) if (d[i] != ~std::uint64_t(0)) return i * 64 + static_cast<std::size_t>(__builtin_ctzll(~d[i]));
+    if (w != 0) return pos + static_cast<std::size_t>(mdetail::ctz_limb(w));
+    for (++i; i < n; ++i) if (d[i] != ~std::uint64_t(0)) return i * 64 + static_cast<std::size_t>(mdetail::ctz_limb(~d[i]));
     return n * 64;
 }
 

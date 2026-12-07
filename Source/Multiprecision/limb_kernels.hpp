@@ -410,6 +410,21 @@ inline unsigned clz_limb(std::uint64_t x) noexcept {
 #endif
 }
 
+inline unsigned ctz_limb(std::uint64_t x) noexcept {
+#if defined(__GNUC__) || defined(__clang__)
+    return static_cast<unsigned>(__builtin_ctzll(x));
+#elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
+    unsigned long r = 0;
+    _BitScanForward64(&r, x);
+    return static_cast<unsigned>(r);
+#else
+    unsigned r = 0;
+    if ((x & 0xFFFFFFFFull) == 0) { x >>= 32; r = 32; }
+    while ((x & 1u) == 0) { x >>= 1; ++r; }
+    return r;
+#endif
+}
+
 inline small_div make_small_div(std::uint64_t d) noexcept {
     small_div s;
     s.d  = d;

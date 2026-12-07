@@ -840,7 +840,7 @@ struct MediaPlayer::Impl {
             seeking = true;
             restarting = true;
             pinned = true;
-            pinned_time = target;
+            if (!cmd_seek) pinned_time = target;
             for (auto& f : frames) recycle_locked(std::move(f));
             frames.clear();
             for (QPacket& q : packets) {
@@ -910,12 +910,14 @@ struct MediaPlayer::Impl {
                 }
                 cv_decode.notify_all();
             }
-            pinned_time = target;
-            seek_target = target;
+            if (!cmd_seek) {
+                pinned_time = target;
+                seek_target = target;
+            }
         }
         start_voice(target, target);
         std::lock_guard<std::mutex> lock(mu);
-        pinned_time = target;
+        if (!cmd_seek) pinned_time = target;
         restarting = false;
         cmd_audio = false;
         cv_worker.notify_all();

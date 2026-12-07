@@ -47,6 +47,8 @@ multiprecision::BigFloat exact_to_bigfloat(const ExactBinary& v);
 
 ExactBinary uniform_floor(const ExactBinary& a, const ExactBinary& b, const BinaryFormat& fmt);
 
+ExactBinary uniform_nearest(const ExactBinary& a, const ExactBinary& b, const BinaryFormat& fmt);
+
 template <typename T>
 typename std::enable_if<std::is_floating_point<T>::value, BinaryFormat>::type binary_format() noexcept {
     const std::int64_t p = std::numeric_limits<T>::digits;
@@ -127,6 +129,29 @@ template <typename T>
 typename std::enable_if<std::is_floating_point<T>::value || detail::is_floatmp_type<T>::value, T>::type
 random_unit() {
     return random_real<T>(T(0), T(1));
+}
+
+template <typename T>
+typename std::enable_if<std::is_floating_point<T>::value || detail::is_floatmp_type<T>::value, T>::type
+random_real_inclusive(const T& a, const T& b) {
+    const multiprecision::BigFloat fa(a), fb(b);
+    if (!fa.is_finite() || !fb.is_finite()) throw std::domain_error("random_real_inclusive: bounds must be finite");
+    if (fa == fb) return a;
+    const bool swap = fb < fa;
+    const detail::ExactBinary r = detail::uniform_nearest(detail::exact_from(swap ? fb : fa), detail::exact_from(swap ? fa : fb), detail::binary_format<T>());
+    return detail::from_bigfloat<T>(detail::exact_to_bigfloat(r));
+}
+
+template <typename T>
+typename std::enable_if<std::is_floating_point<T>::value || detail::is_floatmp_type<T>::value, T>::type
+random_unit_inclusive() {
+    return random_real_inclusive<T>(T(0), T(1));
+}
+
+multiprecision::BigFloat random_real_inclusive(const multiprecision::BigFloat& a, const multiprecision::BigFloat& b, std::size_t precision = 256);
+
+inline multiprecision::BigFloat random_bigfloat_inclusive(std::size_t precision = 256) {
+    return random_real_inclusive(multiprecision::BigFloat(0), multiprecision::BigFloat(1), precision);
 }
 
 } // namespace fizmo
