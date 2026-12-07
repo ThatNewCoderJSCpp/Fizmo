@@ -70,23 +70,14 @@ std::vector<BigFloat> zt_powers_exp(const BigFloat& s, std::uint64_t M, const Bi
 namespace {
 
 void zt_raw_divsmall(std::uint64_t* x, std::size_t len, std::uint64_t d) {
-    const unsigned      sh = static_cast<unsigned>(__builtin_clzll(d));
-    const std::uint64_t dn = d << sh;
-    const std::uint64_t di = static_cast<std::uint64_t>(~static_cast<unsigned __int128>(0) / dn);
+    const multiprecision::mdetail::small_div sd = multiprecision::mdetail::make_small_div(d);
+    const unsigned sh = sd.sh;
     std::uint64_t rr = 0;
     for (std::size_t t = len; t-- > 0;) {
         const std::uint64_t v  = x[t];
         const std::uint64_t nh = sh ? (rr | (v >> (64 - sh))) : rr;
         const std::uint64_t nl = v << sh;
-        unsigned __int128 qq = static_cast<unsigned __int128>(di) * nh;
-        qq += (static_cast<unsigned __int128>(nh + 1) << 64) | nl;
-        std::uint64_t       q1 = static_cast<std::uint64_t>(qq >> 64);
-        const std::uint64_t q0 = static_cast<std::uint64_t>(qq);
-        std::uint64_t rem = nl - q1 * dn;
-        { const std::uint64_t mk = static_cast<std::uint64_t>(0) - static_cast<std::uint64_t>(rem > q0); q1 += mk; rem += dn & mk; }
-        if (__builtin_expect(rem >= dn, 0)) { ++q1; rem -= dn; }
-        x[t] = q1;
-        rr   = rem;
+        x[t] = multiprecision::mdetail::udiv_qrnnd_preinv_flat(nh, nl, sd.dn, sd.di, rr);
     }
 }
 
@@ -102,9 +93,10 @@ BigUInt zt_one_minus_pow_raw(std::uint64_t m, unsigned q, std::uint64_t D, std::
     zt_raw_divsmall(t.data(), len, D);
     while (len > 0 && t[len - 1] == 0) --len;
     for (std::uint64_t j = 2; len > 0; ++j) {
-        const unsigned __int128 N  = (static_cast<unsigned __int128>(j - 1) << q) - m;
-        const std::uint64_t     Nl = static_cast<std::uint64_t>(N);
-        const std::uint64_t     Nh = static_cast<std::uint64_t>(N >> 64);
+        const std::uint64_t     jl = (j - 1) << q;
+        const std::uint64_t     jh = q ? ((j - 1) >> (64 - q)) : 0;
+        const std::uint64_t     Nl = jl - m;
+        const std::uint64_t     Nh = jh - static_cast<std::uint64_t>(jl < m);
         std::uint64_t c0 = 0, c1 = 0;
         unsigned char cy = 0;
         for (std::size_t i = 0; i < len; ++i) {
@@ -115,33 +107,32 @@ BigUInt zt_one_minus_pow_raw(std::uint64_t m, unsigned q, std::uint64_t D, std::
             const std::uint64_t     s2 = s1 + cy;
             cy     = static_cast<unsigned char>(k1 | (s2 < s1));
             acc[i] = s2;
-            const unsigned __int128 x = static_cast<unsigned __int128>(ti) * Nl + c0;
-            const unsigned __int128 y = static_cast<unsigned __int128>(ti) * Nh + c1 + static_cast<std::uint64_t>(x >> 64);
-            t[i] = static_cast<std::uint64_t>(x);
-            c0   = static_cast<std::uint64_t>(y);
-            c1   = static_cast<std::uint64_t>(y >> 64);
+            std::uint64_t xh, xl, yh, yl;
+            multiprecision::mdetail::mul_wide64(ti, Nl, xh, xl);
+            xl += c0;
+            xh += static_cast<std::uint64_t>(xl < c0);
+            multiprecision::mdetail::mul_wide64(ti, Nh, yh, yl);
+            yl += c1;
+            yh += static_cast<std::uint64_t>(yl < c1);
+            yl += xh;
+            yh += static_cast<std::uint64_t>(yl < xh);
+            t[i] = xl;
+            c0   = yl;
+            c1   = yh;
         }
         for (std::size_t i = len; cy && i < acc.size(); ++i) { acc[i] += 1; cy = acc[i] == 0; }
         t[len]     = c0;
         t[len + 1] = c1;
         std::size_t ln = len + 2;
         const std::uint64_t d  = j * D;
-        const unsigned      sh = static_cast<unsigned>(__builtin_clzll(d));
-        const std::uint64_t dn = d << sh;
-        const std::uint64_t di = static_cast<std::uint64_t>(~static_cast<unsigned __int128>(0) / dn);
+        const multiprecision::mdetail::small_div sd = multiprecision::mdetail::make_small_div(d);
+        const unsigned sh = sd.sh;
         std::uint64_t rr = 0, p1 = 0, p2 = 0;
         for (std::size_t i = ln; i-- > 0;) {
             const std::uint64_t v  = t[i];
             const std::uint64_t nh = sh ? (rr | (v >> (64 - sh))) : rr;
             const std::uint64_t nl = v << sh;
-            unsigned __int128 qq = static_cast<unsigned __int128>(di) * nh;
-            qq += (static_cast<unsigned __int128>(nh + 1) << 64) | nl;
-            std::uint64_t       q1 = static_cast<std::uint64_t>(qq >> 64);
-            const std::uint64_t q0 = static_cast<std::uint64_t>(qq);
-            std::uint64_t rem = nl - q1 * dn;
-            { const std::uint64_t mk = static_cast<std::uint64_t>(0) - static_cast<std::uint64_t>(rem > q0); q1 += mk; rem += dn & mk; }
-            if (__builtin_expect(rem >= dn, 0)) { ++q1; rem -= dn; }
-            rr = rem;
+            const std::uint64_t q1 = multiprecision::mdetail::udiv_qrnnd_preinv_flat(nh, nl, sd.dn, sd.di, rr);
             if (q == 0) {
                 t[i] = q1;
             } else {
