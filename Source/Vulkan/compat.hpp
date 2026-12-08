@@ -32,6 +32,12 @@
 #include <cstdint>
 #include <cstddef>
 
+#if defined(OS_LINUX) && !defined(VK_KHR_wayland_surface)
+    struct wl_display;
+    struct wl_surface;
+    #include <vulkan/vulkan_wayland.h>
+#endif
+
 #if defined(OS_LINUX)
     #include "../x11_compat.hpp"
 #elif defined(OS_MACOS)

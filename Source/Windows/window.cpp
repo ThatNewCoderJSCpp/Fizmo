@@ -1,5 +1,8 @@
 #include "fizmo_library.hpp"
 #include "window.hpp"
+#if defined(OS_LINUX)
+    #include "../linux_native.hpp"
+#endif
 
 namespace fizmo {
 namespace windows {
@@ -72,6 +75,54 @@ MonitorInfo primary_monitor() {
     const std::vector<MonitorInfo> list = monitors();
     for (const MonitorInfo& m : list) if (m.primary) return m;
     return list.empty() ? MonitorInfo{} : list.front();
+}
+
+bool set_linux_backend(LinuxBackend backend) noexcept {
+#if defined(OS_LINUX)
+    switch (backend) {
+        case LinuxBackend::X11:     return linux_native::set_backend(linux_native::Request::X11);
+        case LinuxBackend::Wayland: return linux_native::set_backend(linux_native::Request::Wayland);
+        default:                    return linux_native::set_backend(linux_native::Request::Auto);
+    }
+#else
+    return backend == LinuxBackend::Auto;
+#endif
+}
+
+LinuxBackend linux_backend() noexcept {
+#if defined(OS_LINUX)
+    return linux_native::backend() == linux_native::Backend::Wayland ? LinuxBackend::Wayland : LinuxBackend::X11;
+#else
+    return LinuxBackend::Auto;
+#endif
+}
+
+LinuxBackend requested_linux_backend() noexcept {
+#if defined(OS_LINUX)
+    switch (linux_native::requested_backend()) {
+        case linux_native::Request::X11:     return LinuxBackend::X11;
+        case linux_native::Request::Wayland: return LinuxBackend::Wayland;
+        default:                             return LinuxBackend::Auto;
+    }
+#else
+    return LinuxBackend::Auto;
+#endif
+}
+
+bool wayland_supported() noexcept {
+#if defined(OS_LINUX)
+    return linux_native::wayland_compiled();
+#else
+    return false;
+#endif
+}
+
+bool wayland_available() noexcept {
+#if defined(OS_LINUX)
+    return linux_native::wayland_available();
+#else
+    return false;
+#endif
 }
 
 } // namespace windows

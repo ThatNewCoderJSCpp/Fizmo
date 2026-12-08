@@ -732,6 +732,7 @@ public:
         m_core->invalidate();
         m_frames = std::max(in.frames_in_flight, 1u);
         m_window = in.size;
+        m_core->ctx.resize(in.size.width, in.size.height);
         return Result::Success;
     }
 
@@ -1072,7 +1073,10 @@ public:
         return Result::Success;
     }
 
-    void resize(std::uint32_t width, std::uint32_t height) override { m_window = { width, height }; }
+    void resize(std::uint32_t width, std::uint32_t height) override {
+        m_window = { width, height };
+        if (m_core) m_core->ctx.resize(width, height);
+    }
 
     Result set_vsync(bool enabled) override {
         return m_core->ctx.set_swap_interval(enabled ? 1 : 0) ? Result::Success : Result::Unsupported;

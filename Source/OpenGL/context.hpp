@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 namespace fizmo {
 namespace opengl {
@@ -95,6 +96,104 @@ struct GlxFunctions {
     }
 };
 
+using EGLDisplay = void*;
+using EGLConfig  = void*;
+using EGLContext = void*;
+using EGLSurface = void*;
+using EGLint     = std::int32_t;
+using EGLenum    = unsigned int;
+using EGLBoolean = unsigned int;
+using EGLAttrib  = std::intptr_t;
+
+namespace egl {
+
+inline constexpr EGLint  NONE                           = 0x3038;
+inline constexpr EGLint  RED_SIZE                       = 0x3024;
+inline constexpr EGLint  GREEN_SIZE                     = 0x3023;
+inline constexpr EGLint  BLUE_SIZE                      = 0x3022;
+inline constexpr EGLint  ALPHA_SIZE                     = 0x3021;
+inline constexpr EGLint  DEPTH_SIZE                     = 0x3025;
+inline constexpr EGLint  STENCIL_SIZE                   = 0x3026;
+inline constexpr EGLint  SAMPLES                        = 0x3031;
+inline constexpr EGLint  SURFACE_TYPE                   = 0x3033;
+inline constexpr EGLint  WINDOW_BIT                     = 0x0004;
+inline constexpr EGLint  RENDERABLE_TYPE                = 0x3040;
+inline constexpr EGLint  OPENGL_BIT                     = 0x0008;
+inline constexpr EGLint  EXTENSIONS                     = 0x3055;
+inline constexpr EGLenum OPENGL_API                     = 0x30A2;
+inline constexpr EGLenum PLATFORM_WAYLAND               = 0x31D8;
+inline constexpr EGLint  CONTEXT_MAJOR_VERSION          = 0x3098;
+inline constexpr EGLint  CONTEXT_MINOR_VERSION          = 0x30FB;
+inline constexpr EGLint  CONTEXT_FLAGS_KHR              = 0x30FC;
+inline constexpr EGLint  CONTEXT_OPENGL_PROFILE_MASK    = 0x30FD;
+inline constexpr EGLint  CONTEXT_OPENGL_CORE_PROFILE_BIT = 0x0001;
+inline constexpr EGLint  CONTEXT_OPENGL_DEBUG_BIT_KHR   = 0x0001;
+
+} // namespace egl
+
+struct EglFunctions {
+    EGLDisplay  (*GetPlatformDisplay)(EGLenum, void*, const EGLAttrib*)              = nullptr;
+    EGLDisplay  (*GetPlatformDisplayEXT)(EGLenum, void*, const EGLint*)              = nullptr;
+    EGLDisplay  (*GetDisplay)(void*)                                                 = nullptr;
+    EGLBoolean  (*Initialize)(EGLDisplay, EGLint*, EGLint*)                          = nullptr;
+    EGLBoolean  (*Terminate)(EGLDisplay)                                             = nullptr;
+    EGLBoolean  (*BindAPI)(EGLenum)                                                  = nullptr;
+    EGLBoolean  (*ChooseConfig)(EGLDisplay, const EGLint*, EGLConfig*, EGLint, EGLint*) = nullptr;
+    EGLBoolean  (*GetConfigAttrib)(EGLDisplay, EGLConfig, EGLint, EGLint*)           = nullptr;
+    EGLContext  (*CreateContext)(EGLDisplay, EGLConfig, EGLContext, const EGLint*)   = nullptr;
+    EGLBoolean  (*DestroyContext)(EGLDisplay, EGLContext)                            = nullptr;
+    EGLSurface  (*CreateWindowSurface)(EGLDisplay, EGLConfig, void*, const EGLint*)  = nullptr;
+    EGLBoolean  (*DestroySurface)(EGLDisplay, EGLSurface)                            = nullptr;
+    EGLBoolean  (*MakeCurrent)(EGLDisplay, EGLSurface, EGLSurface, EGLContext)       = nullptr;
+    EGLBoolean  (*SwapBuffers)(EGLDisplay, EGLSurface)                               = nullptr;
+    EGLBoolean  (*SwapInterval)(EGLDisplay, EGLint)                                  = nullptr;
+    EGLContext  (*GetCurrentContext)()                                               = nullptr;
+    const char* (*QueryString)(EGLDisplay, EGLint)                                   = nullptr;
+
+    template <typename F>
+    static void bind(F& out, void* p) noexcept { out = reinterpret_cast<F>(p); }
+
+    bool load(const Library& lib) noexcept {
+        bind(GetPlatformDisplay,    lib.symbol("eglGetPlatformDisplay"));
+        bind(GetPlatformDisplayEXT, lib.proc("eglGetPlatformDisplayEXT"));
+        bind(GetDisplay,            lib.symbol("eglGetDisplay"));
+        bind(Initialize,            lib.symbol("eglInitialize"));
+        bind(Terminate,             lib.symbol("eglTerminate"));
+        bind(BindAPI,               lib.symbol("eglBindAPI"));
+        bind(ChooseConfig,          lib.symbol("eglChooseConfig"));
+        bind(GetConfigAttrib,       lib.symbol("eglGetConfigAttrib"));
+        bind(CreateContext,         lib.symbol("eglCreateContext"));
+        bind(DestroyContext,        lib.symbol("eglDestroyContext"));
+        bind(CreateWindowSurface,   lib.symbol("eglCreateWindowSurface"));
+        bind(DestroySurface,        lib.symbol("eglDestroySurface"));
+        bind(MakeCurrent,           lib.symbol("eglMakeCurrent"));
+        bind(SwapBuffers,           lib.symbol("eglSwapBuffers"));
+        bind(SwapInterval,          lib.symbol("eglSwapInterval"));
+        bind(GetCurrentContext,     lib.symbol("eglGetCurrentContext"));
+        bind(QueryString,           lib.symbol("eglQueryString"));
+        return (GetPlatformDisplay || GetPlatformDisplayEXT || GetDisplay) && Initialize && Terminate && BindAPI && ChooseConfig && GetConfigAttrib
+            && CreateContext && DestroyContext && CreateWindowSurface && DestroySurface && MakeCurrent && SwapBuffers && GetCurrentContext;
+    }
+};
+
+struct WaylandEglFunctions {
+    void* handle = nullptr;
+    void* (*Create)(::wl_surface*, int, int)              = nullptr;
+    void  (*Destroy)(void*)                               = nullptr;
+    void  (*Resize)(void*, int, int, int, int)            = nullptr;
+
+    bool load() noexcept {
+        if (handle) return Create && Destroy && Resize;
+        handle = dlopen("libwayland-egl.so.1", RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
+        if (!handle) handle = dlopen("libwayland-egl.so", RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
+        if (!handle) return false;
+        Create  = reinterpret_cast<void* (*)(::wl_surface*, int, int)>(dlsym(handle, "wl_egl_window_create"));
+        Destroy = reinterpret_cast<void (*)(void*)>(dlsym(handle, "wl_egl_window_destroy"));
+        Resize  = reinterpret_cast<void (*)(void*, int, int, int, int)>(dlsym(handle, "wl_egl_window_resize"));
+        return Create && Destroy && Resize;
+    }
+};
+
 inline bool& x_error_flag() noexcept {
     static bool flag = false;
     return flag;
@@ -152,6 +251,16 @@ struct ContextState {
     ::Display*           display = nullptr;
     ::XID                window  = 0;
     detail::GLXContext   context = nullptr;
+    bool                         egl          = false;
+    detail::EglFunctions         eglf;
+    detail::WaylandEglFunctions  wegl;
+    detail::EGLDisplay           egl_display  = nullptr;
+    detail::EGLConfig            egl_config   = nullptr;
+    detail::EGLContext           egl_context  = nullptr;
+    detail::EGLSurface           egl_surface  = nullptr;
+    void*                        egl_window   = nullptr;
+    int                          egl_width    = 0;
+    int                          egl_height   = 0;
 #elif defined(OS_WINDOWS)
     detail::WglFunctions wgl;
     HWND                 hwnd    = nullptr;
@@ -170,7 +279,11 @@ struct ContextState {
         if (!alive) return false;
         if (current() == this) return true;
     #if defined(OS_LINUX)
-        if (!glx.MakeContextCurrent(display, window, window, context)) return false;
+        if (egl) {
+            if (!eglf.MakeCurrent(egl_display, egl_surface, egl_surface, egl_context)) return false;
+        } else if (!glx.MakeContextCurrent(display, window, window, context)) {
+            return false;
+        }
     #elif defined(OS_WINDOWS)
         if (!wgl.MakeCurrent(hdc, context)) return false;
     #endif
@@ -230,9 +343,83 @@ private:
     }
 
 #if defined(OS_LINUX)
+    Result create_platform_egl(const x11::Handle* h, const ContextDesc& desc) {
+        ContextState& s = *m_state;
+        if (!h->wayland_display || !h->wayland_surface) return Result::InvalidArgument;
+        if (!s.eglf.load(s.lib)) return Result::MissingEntryPoint;
+        if (!s.wegl.load()) return Result::LibraryNotFound;
+        s.egl = true;
+        if (s.eglf.GetPlatformDisplay) s.egl_display = s.eglf.GetPlatformDisplay(detail::egl::PLATFORM_WAYLAND, h->wayland_display, nullptr);
+        if (!s.egl_display && s.eglf.GetPlatformDisplayEXT) s.egl_display = s.eglf.GetPlatformDisplayEXT(detail::egl::PLATFORM_WAYLAND, h->wayland_display, nullptr);
+        if (!s.egl_display && s.eglf.GetDisplay) s.egl_display = s.eglf.GetDisplay(h->wayland_display);
+        if (!s.egl_display) return Result::Unsupported;
+        detail::EGLint major = 0, minor = 0;
+        if (!s.eglf.Initialize(s.egl_display, &major, &minor)) { s.egl_display = nullptr; return Result::Unsupported; }
+        if (!s.eglf.BindAPI(detail::egl::OPENGL_API)) return Result::Unsupported;
+
+        const detail::EGLint attribs[] = {
+            detail::egl::SURFACE_TYPE, detail::egl::WINDOW_BIT, detail::egl::RENDERABLE_TYPE, detail::egl::OPENGL_BIT,
+            detail::egl::RED_SIZE, 8, detail::egl::GREEN_SIZE, 8, detail::egl::BLUE_SIZE, 8, detail::egl::NONE
+        };
+
+        detail::EGLint count = 0;
+        if (!s.eglf.ChooseConfig(s.egl_display, attribs, nullptr, 0, &count) || count <= 0) return Result::NoSuitableConfig;
+        std::vector<detail::EGLConfig> configs(static_cast<std::size_t>(count));
+        if (!s.eglf.ChooseConfig(s.egl_display, attribs, configs.data(), count, &count) || count <= 0) return Result::NoSuitableConfig;
+        int best_score = 1 << 30;
+
+        for (detail::EGLint i = 0; i < count; ++i) {
+            detail::EGLint alpha = 0, depth = 0, stencil = 0, samples = 0;
+            s.eglf.GetConfigAttrib(s.egl_display, configs[static_cast<std::size_t>(i)], detail::egl::ALPHA_SIZE, &alpha);
+            s.eglf.GetConfigAttrib(s.egl_display, configs[static_cast<std::size_t>(i)], detail::egl::DEPTH_SIZE, &depth);
+            s.eglf.GetConfigAttrib(s.egl_display, configs[static_cast<std::size_t>(i)], detail::egl::STENCIL_SIZE, &stencil);
+            s.eglf.GetConfigAttrib(s.egl_display, configs[static_cast<std::size_t>(i)], detail::egl::SAMPLES, &samples);
+            const int score = alpha * 1024 + depth + stencil + samples * 64;
+            if (score < best_score) { best_score = score; s.egl_config = configs[static_cast<std::size_t>(i)]; }
+        }
+
+        if (!s.egl_config) return Result::NoSuitableConfig;
+
+        for (const auto& v : kVersions) {
+            if (!in_range(v[0], v[1], desc)) continue;
+            const detail::EGLint ctx_attribs[] = {
+                detail::egl::CONTEXT_MAJOR_VERSION, v[0], detail::egl::CONTEXT_MINOR_VERSION, v[1],
+                detail::egl::CONTEXT_OPENGL_PROFILE_MASK, detail::egl::CONTEXT_OPENGL_CORE_PROFILE_BIT,
+                detail::egl::CONTEXT_FLAGS_KHR, desc.debug ? detail::egl::CONTEXT_OPENGL_DEBUG_BIT_KHR : 0, detail::egl::NONE
+            };
+            s.egl_context = s.eglf.CreateContext(s.egl_display, s.egl_config, nullptr, ctx_attribs);
+            if (s.egl_context) break;
+        }
+
+        if (!s.egl_context) return Result::ContextCreationFailed;
+        s.egl_width  = 1;
+        s.egl_height = 1;
+        s.egl_window = s.wegl.Create(h->wayland_surface, s.egl_width, s.egl_height);
+        if (!s.egl_window) return Result::ContextCreationFailed;
+        s.egl_surface = s.eglf.CreateWindowSurface(s.egl_display, s.egl_config, s.egl_window, nullptr);
+        if (!s.egl_surface) return Result::ContextCreationFailed;
+        if (!s.eglf.MakeCurrent(s.egl_display, s.egl_surface, s.egl_surface, s.egl_context)) return Result::ContextCreationFailed;
+        return Result::Success;
+    }
+
+    void destroy_platform_egl() noexcept {
+        ContextState& s = *m_state;
+        if (s.egl_display) {
+            if (s.eglf.GetCurrentContext && s.egl_context && s.eglf.GetCurrentContext() == s.egl_context) s.eglf.MakeCurrent(s.egl_display, nullptr, nullptr, nullptr);
+            if (s.egl_surface) s.eglf.DestroySurface(s.egl_display, s.egl_surface);
+            if (s.egl_context) s.eglf.DestroyContext(s.egl_display, s.egl_context);
+        }
+        if (s.egl_window && s.wegl.Destroy) s.wegl.Destroy(s.egl_window);
+        s.egl_surface = nullptr;
+        s.egl_context = nullptr;
+        s.egl_window  = nullptr;
+        s.egl_display = nullptr;
+    }
+
     Result create_platform(void* native_window, const ContextDesc& desc) {
         ContextState& s = *m_state;
         const auto* h = static_cast<const x11::Handle*>(native_window);
+        if (h->is_wayland()) return create_platform_egl(h, desc);
         if (!h->display || !h->window) return Result::InvalidArgument;
         if (!s.glx.load(s.lib)) return Result::MissingEntryPoint;
         s.display = h->display;
@@ -297,6 +484,7 @@ private:
 
     void destroy_platform() noexcept {
         ContextState& s = *m_state;
+        if (s.egl) { destroy_platform_egl(); return; }
         if (!s.display || !s.context) return;
         if (s.glx.GetCurrentContext && s.glx.GetCurrentContext() == s.context) s.glx.MakeContextCurrent(s.display, 0, 0, nullptr);
         s.glx.DestroyContext(s.display, s.context);
@@ -429,7 +617,12 @@ public:
         destroy();
         if (!native_window) return Result::InvalidArgument;
         m_state = std::make_shared<ContextState>();
+    #if defined(OS_LINUX)
+        const bool wayland = static_cast<const x11::Handle*>(native_window)->is_wayland();
+        if (!(wayland ? m_state->lib.load_egl() : m_state->lib.load())) { m_state.reset(); return Result::LibraryNotFound; }
+    #else
         if (!m_state->lib.load()) { m_state.reset(); return Result::LibraryNotFound; }
+    #endif
         Result r = Result::Unsupported;
 
     #if defined(OS_LINUX) || defined(OS_WINDOWS)
@@ -467,7 +660,8 @@ public:
     void swap_buffers() const noexcept {
         if (!valid()) return;
     #if defined(OS_LINUX)
-        m_state->glx.SwapBuffers(m_state->display, m_state->window);
+        if (m_state->egl) m_state->eglf.SwapBuffers(m_state->egl_display, m_state->egl_surface);
+        else m_state->glx.SwapBuffers(m_state->display, m_state->window);
     #elif defined(OS_WINDOWS)
         SwapBuffers(m_state->hdc);
     #endif
@@ -477,6 +671,7 @@ public:
         if (!valid() || !make_current()) return false;
         const ContextState& s = *m_state;
     #if defined(OS_LINUX)
+        if (s.egl) return s.eglf.SwapInterval && s.eglf.SwapInterval(s.egl_display, interval) != 0;
         if (s.glx.SwapIntervalEXT) { s.glx.SwapIntervalEXT(s.display, s.window, interval); return true; }
         if (s.glx.SwapIntervalMESA) return s.glx.SwapIntervalMESA(static_cast<unsigned int>(interval)) == 0;
         if (s.glx.SwapIntervalSGI && interval > 0) return s.glx.SwapIntervalSGI(interval) == 0;
@@ -484,6 +679,28 @@ public:
         if (s.wgl.SwapIntervalEXT) return s.wgl.SwapIntervalEXT(interval) != 0;
     #endif
         return false;
+    }
+
+    void resize(unsigned int width, unsigned int height) const noexcept {
+    #if defined(OS_LINUX)
+        if (!valid() || !m_state->egl || !m_state->egl_window || !m_state->wegl.Resize) return;
+        const int w = static_cast<int>(std::max(width, 1u)), h = static_cast<int>(std::max(height, 1u));
+        if (w == m_state->egl_width && h == m_state->egl_height) return;
+        m_state->egl_width  = w;
+        m_state->egl_height = h;
+        m_state->wegl.Resize(m_state->egl_window, w, h, 0, 0);
+    #else
+        (void)width;
+        (void)height;
+    #endif
+    }
+
+    bool is_egl() const noexcept {
+    #if defined(OS_LINUX)
+        return m_state && m_state->egl;
+    #else
+        return false;
+    #endif
     }
 
     const std::shared_ptr<ContextState>& state() const noexcept { return m_state; }

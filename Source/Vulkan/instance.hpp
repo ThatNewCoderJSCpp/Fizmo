@@ -47,6 +47,8 @@ struct InstanceState {
     bool             validation  = false;
     bool             debug_utils = false;
     bool             surface     = false;
+    bool             xlib_surface    = false;
+    bool             wayland_surface = false;
 
     ~InstanceState() noexcept {
         if (!handle) return;
@@ -231,7 +233,11 @@ public:
         #elif defined(OS_ANDROID)
             extensions.push_back(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME);
         #else
-            extensions.push_back(VK_KHR_XLIB_SURFACE_EXTENSION_NAME);
+            state->xlib_surface    = detail::contains_name(available_ext, VK_KHR_XLIB_SURFACE_EXTENSION_NAME);
+            state->wayland_surface = detail::contains_name(available_ext, VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME);
+            if (!state->xlib_surface && !state->wayland_surface) return Result::ExtensionNotPresent;
+            if (state->xlib_surface) extensions.push_back(VK_KHR_XLIB_SURFACE_EXTENSION_NAME);
+            if (state->wayland_surface) extensions.push_back(VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME);
         #endif
             for (const char* e : extensions) if (!detail::contains_name(available_ext, e)) return Result::ExtensionNotPresent;
             state->surface = true;
@@ -362,13 +368,26 @@ public:
         info.window = static_cast<ANativeWindow*>(native_window);
         VkResult r = st->fn.vkCreateAndroidSurfaceKHR(st->handle, &info, nullptr, &m_handle);
     #else
-        if (!st->fn.vkCreateXlibSurfaceKHR) return Result::MissingEntryPoint;
         const auto* h = static_cast<const x11::Handle*>(native_window);
-        if (!h->display || !h->window) return Result::InvalidArgument;
-        auto info = detail::make<VkXlibSurfaceCreateInfoKHR>(VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR);
-        info.dpy    = h->display;
-        info.window = h->window;
-        VkResult r = st->fn.vkCreateXlibSurfaceKHR(st->handle, &info, nullptr, &m_handle);
+        VkResult r = VK_ERROR_INITIALIZATION_FAILED;
+
+        if (h->is_wayland()) {
+            if (!st->wayland_surface) return Result::ExtensionNotPresent;
+            if (!st->fn.vkCreateWaylandSurfaceKHR) return Result::MissingEntryPoint;
+            if (!h->wayland_display || !h->wayland_surface) return Result::InvalidArgument;
+            auto info = detail::make<VkWaylandSurfaceCreateInfoKHR>(VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR);
+            info.display = h->wayland_display;
+            info.surface = h->wayland_surface;
+            r = st->fn.vkCreateWaylandSurfaceKHR(st->handle, &info, nullptr, &m_handle);
+        } else {
+            if (!st->xlib_surface) return Result::ExtensionNotPresent;
+            if (!st->fn.vkCreateXlibSurfaceKHR) return Result::MissingEntryPoint;
+            if (!h->display || !h->window) return Result::InvalidArgument;
+            auto info = detail::make<VkXlibSurfaceCreateInfoKHR>(VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR);
+            info.dpy    = h->display;
+            info.window = h->window;
+            r = st->fn.vkCreateXlibSurfaceKHR(st->handle, &info, nullptr, &m_handle);
+        }
     #endif
 
         if (r != VK_SUCCESS) { m_handle = VK_NULL_HANDLE; return to_result(r); }

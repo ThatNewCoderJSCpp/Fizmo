@@ -1637,7 +1637,7 @@ private:
     }
 };
 
-std::vector<MonitorInfo> platform_monitors() {
+inline std::vector<MonitorInfo> x11_platform_monitors() {
     ::Display* d = XOpenDisplay(nullptr);
     if (!d) return {};
     std::vector<MonitorInfo> out = x11ext::query_monitors(d);

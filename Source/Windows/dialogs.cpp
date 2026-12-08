@@ -480,7 +480,7 @@ MessageResult x11_message_box(const std::string& title, const std::string& messa
     const ::Atom type = XInternAtom(box.dpy, "_NET_WM_WINDOW_TYPE", 0);
     const ::Atom dialog = XInternAtom(box.dpy, "_NET_WM_WINDOW_TYPE_DIALOG", 0);
     XChangeProperty(box.dpy, box.win, type, XA_ATOM, 32, PropModeReplace, reinterpret_cast<const unsigned char*>(&dialog), 1);
-    if (parent) XSetTransientForHint(box.dpy, box.win, static_cast<const x11::Handle*>(parent)->window);
+    if (parent && static_cast<const x11::Handle*>(parent)->is_x11() && static_cast<const x11::Handle*>(parent)->window) XSetTransientForHint(box.dpy, box.win, static_cast<const x11::Handle*>(parent)->window);
     XSizeHints hints{};
     hints.flags = PMinSize | PMaxSize | PPosition;
     hints.x = sx;

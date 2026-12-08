@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(fizmo
-    VERSION 1.5.7
+    VERSION 1.5.8
     DESCRIPTION "fizmo C++17 library"
     LANGUAGES CXX)
 
@@ -115,6 +115,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/fizmoSources.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/fizmoTuning.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/fizmoUnicode.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/fizmoDependencies.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/fizmoWayland.cmake)
 
 if(FIZMO_BUNDLED_DEPS)
     target_include_directories(fizmo_headers SYSTEM INTERFACE
@@ -164,6 +165,8 @@ foreach(_fizmo_component IN LISTS FIZMO_COMPONENTS)
         target_precompile_headers(fizmo_${_fizmo_component}_objects REUSE_FROM fizmo_core_objects)
     endif()
 endforeach()
+
+fizmo_attach_wayland(fizmo_graphics_objects)
 
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/Source/Audio/mp3_encoder.cpp PROPERTIES
     COMPILE_DEFINITIONS "FIZMO_VERSION_STRING=\"${PROJECT_VERSION}\""
@@ -529,6 +532,7 @@ if(PROJECT_IS_TOP_LEVEL OR CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     install(DIRECTORY Includes/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/fizmo/Includes)
     install(DIRECTORY DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/fizmo/generated)
     install(FILES ${FIZMO_GENERATED_DIR}/fizmo_mul_tuning.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/fizmo/generated OPTIONAL)
+    install(FILES ${FIZMO_WAYLAND_CONFIG_HEADER} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/fizmo/generated OPTIONAL)
     install(DIRECTORY Source/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/fizmo/Source
         FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN "*.inl")
 

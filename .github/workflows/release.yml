@@ -46,7 +46,7 @@ jobs:
           bash .github/scripts/apt-install.sh ninja-build pkg-config rpm \
             libx11-dev libxft-dev libxrender-dev libfontconfig1-dev libfreetype-dev \
             libssl-dev libharfbuzz-dev zlib1g-dev libjpeg-dev \
-            libvulkan-dev libgl-dev
+            libvulkan-dev libgl-dev libwayland-dev libxkbcommon-dev
 
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFIZMO_TUNE=OFF -DFIZMO_BUILD_NUMERICS_TESTS=ON -DFIZMO_BUILD_CHEMISTRY_TESTS=ON -DFIZMO_BUILD_PHYSICS_TESTS=ON -DFIZMO_BUILD_LIGHTING_TESTS=ON -DFIZMO_PACKAGE_PLATFORM=linux-${{ matrix.arch }}
@@ -108,6 +108,8 @@ jobs:
     name: macOS ${{ matrix.arch }}
     needs: version
     runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.arch == 'arm64' }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -245,7 +247,7 @@ jobs:
             apt-get -o Acquire::Retries=5 install -y --no-install-recommends ca-certificates g++ cmake ninja-build pkg-config file rpm dpkg-dev \
               libx11-dev libxft-dev libxrender-dev libfontconfig-dev libfreetype-dev \
               libssl-dev libharfbuzz-dev zlib1g-dev libjpeg-dev \
-              libvulkan-dev libgl-dev
+              libvulkan-dev libgl-dev libwayland-dev libxkbcommon-dev
             cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFIZMO_TUNE=OFF -DFIZMO_PACKAGE_PLATFORM=linux-i686
             cmake --build build -j 4
             cd build

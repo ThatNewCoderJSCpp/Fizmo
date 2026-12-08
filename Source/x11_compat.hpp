@@ -6,6 +6,8 @@
 
 #ifdef OS_LINUX
 
+#include "linux_native.hpp"
+
 namespace fizmo {
 namespace x11 {
 
@@ -66,6 +68,13 @@ inline unsigned long pack_color(XVisual* v, std::uint8_t r, std::uint8_t g, std:
 struct Handle {
     XDisplay* display = nullptr;
     XWindowId window  = 0;
+    linux_native::Backend         backend         = linux_native::Backend::X11;
+    ::wl_display*                 wayland_display = nullptr;
+    ::wl_surface*                 wayland_surface = nullptr;
+    linux_native::PixelPresenter* presenter       = nullptr;
+
+    bool is_wayland() const noexcept { return backend == linux_native::Backend::Wayland; }
+    bool is_x11() const noexcept { return backend == linux_native::Backend::X11; }
 };
 
 } // namespace x11

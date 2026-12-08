@@ -61,6 +61,7 @@ Each platform fills in both keys:
 
 - **Windows:** the scancode gives the physical key and the virtual key gives the logical one.
 - **X11:** the keycode gives the physical key and the keysym of the active layout group gives the logical one.
+- **Wayland:** the evdev code gives the physical key and the level-one keysym of the active xkb layout gives the logical one (xkb keysyms are the same numbers as X11 keysyms, so `key` holds the same values on both).
 - **macOS:** the key code gives the physical key, and the character the layout gives (ignoring modifiers) gives the logical one.
 - **Android:** the scan code gives the physical key and the Android key code gives the logical one.
 

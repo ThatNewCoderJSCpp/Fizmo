@@ -139,6 +139,7 @@ class Library {
 private:
     native::LibraryHandle m_handle = nullptr;
     void*                 m_loader = nullptr;
+    bool                  m_egl    = false;
 
 public:
     Library() noexcept = default;
@@ -147,16 +148,34 @@ public:
     Library(const Library&) = delete;
     Library& operator=(const Library&) = delete;
 
-    Library(Library&& o) noexcept : m_handle(std::exchange(o.m_handle, nullptr)), m_loader(std::exchange(o.m_loader, nullptr)) {}
+    Library(Library&& o) noexcept : m_handle(std::exchange(o.m_handle, nullptr)), m_loader(std::exchange(o.m_loader, nullptr)), m_egl(std::exchange(o.m_egl, false)) {}
 
     Library& operator=(Library&& o) noexcept {
         if (this != &o) {
             unload();
             m_handle = std::exchange(o.m_handle, nullptr);
             m_loader = std::exchange(o.m_loader, nullptr);
+            m_egl    = std::exchange(o.m_egl, false);
         }
         return *this;
     }
+
+    bool load_egl() noexcept {
+    #if defined(OS_LINUX)
+        if (m_handle) return m_egl;
+        m_handle = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL | RTLD_NODELETE);
+        if (!m_handle) m_handle = dlopen("libEGL.so", RTLD_NOW | RTLD_GLOBAL | RTLD_NODELETE);
+        if (!m_handle) return false;
+        m_loader = dlsym(m_handle, "eglGetProcAddress");
+        if (!m_loader) { unload(); return false; }
+        m_egl = true;
+        return true;
+    #else
+        return false;
+    #endif
+    }
+
+    bool is_egl() const noexcept { return m_egl; }
 
     bool load() noexcept {
         if (m_handle) return true;
@@ -181,6 +200,7 @@ public:
 
     void unload() noexcept {
         m_loader = nullptr;
+        m_egl    = false;
         if (!m_handle) return;
     #if defined(OS_WINDOWS)
         FreeLibrary(m_handle);

@@ -124,6 +124,18 @@ std::vector<MonitorInfo> monitors();
 
 MonitorInfo primary_monitor();
 
+enum class LinuxBackend : std::uint8_t {
+    Auto = 0,
+    X11,
+    Wayland
+};
+
+bool set_linux_backend(LinuxBackend backend) noexcept;
+LinuxBackend linux_backend() noexcept;
+LinuxBackend requested_linux_backend() noexcept;
+bool wayland_supported() noexcept;
+bool wayland_available() noexcept;
+
 class CursorLock {
 private:
     Window* m_window;

@@ -4,12 +4,20 @@
 #include "renderer_base.hpp"
 #include "../../../Basic/fizmo_defines.hpp"
 
-#if defined(OS_MACOS) || defined(OS_ANDROID)
+#if defined(OS_MACOS) || defined(OS_ANDROID) || defined(OS_LINUX)
 
 #if defined(OS_MACOS)
     #include "../../../macos_compat.hpp"
+#elif defined(OS_LINUX)
+    #include "../../../x11_compat.hpp"
 #else
     #include "../../../Android/app.hpp"
+#endif
+
+#if defined(OS_LINUX)
+    #define FIZMO_PIXELS_RENDERER_CLASS PixelRendererImpl
+#else
+    #define FIZMO_PIXELS_RENDERER_CLASS RendererImpl
 #endif
 #include "gpu_text.hpp"
 #include <algorithm>
@@ -24,10 +32,12 @@ namespace fizmo {
 namespace graphics {
 namespace detail {
 
-class RendererImpl : public RendererImplBase {
+class FIZMO_PIXELS_RENDERER_CLASS : public RendererImplBase {
 private:
 #if defined(OS_MACOS)
     using PixelTarget = const fizmo::macos::Handle*;
+#elif defined(OS_LINUX)
+    using PixelTarget = const fizmo::x11::Handle*;
 #else
     using PixelTarget = ANativeWindow*;
 #endif
@@ -261,14 +271,17 @@ private:
     }
 
 public:
-    RendererImpl() noexcept = default;
-    ~RendererImpl() noexcept override { shutdown(); }
+    FIZMO_PIXELS_RENDERER_CLASS() noexcept = default;
+    ~FIZMO_PIXELS_RENDERER_CLASS() noexcept override { shutdown(); }
 
     bool initialize(void* native_handle, unsigned int w, unsigned int h) noexcept override {
         if (!native_handle) return false;
 #if defined(OS_MACOS)
         m_handle = static_cast<const fizmo::macos::Handle*>(native_handle);
         if (!m_handle->view) { m_handle = nullptr; return false; }
+#elif defined(OS_LINUX)
+        m_handle = static_cast<const fizmo::x11::Handle*>(native_handle);
+        if (!m_handle->presenter) { m_handle = nullptr; return false; }
 #else
         m_handle = static_cast<ANativeWindow*>(native_handle);
 #endif
@@ -295,6 +308,8 @@ public:
         if (!m_handle || m_px.empty()) return;
 #if defined(OS_MACOS)
         fizmo::macos::present_pixels(m_handle, m_px.data(), m_width, m_height, m_width * 4u);
+#elif defined(OS_LINUX)
+        m_handle->presenter->present_pixels(m_px.data(), m_width, m_height, m_width * 4u);
 #else
         fizmo::android::present_pixels(m_handle, m_px.data(), m_width, m_height, m_width * 4u);
 #endif
@@ -511,5 +526,7 @@ public:
 } // namespace graphics
 } // namespace fizmo
 
-#endif // OS_MACOS || OS_ANDROID
+#undef FIZMO_PIXELS_RENDERER_CLASS
+
+#endif // OS_MACOS || OS_ANDROID || OS_LINUX
 #endif // FIZMO_RENDERER_PIXELS_IMPL_HPP

@@ -11,7 +11,7 @@ bool Renderer::bind_surface_impl() noexcept {
     if (m_impl) release_surface_impl();
     const bool any_gpu = m_requested == RendererBackend::Auto || m_requested == RendererBackend::GPU;
     if (any_gpu || m_requested == RendererBackend::Vulkan) try_backend(handle, [] { return detail::make_gpu_renderer_impl(gpu::Backend::Vulkan); });
-    if (!m_impl && (m_requested == RendererBackend::Auto || m_requested == RendererBackend::Software || m_requested == RendererBackend::GPU)) try_backend(handle, [] { return detail::make_software_renderer_impl(); });
+    if (!m_impl && (m_requested == RendererBackend::Auto || m_requested == RendererBackend::Software || m_requested == RendererBackend::GPU)) try_backend(handle, [handle] { return detail::make_software_renderer_impl(handle); });
     if (!m_impl) return false;
     for (PassRecord& p : m_passes) { try { p.impl_id = m_impl->add_gpu_pass(p.stage, p.callback); } catch (...) { p.impl_id = 0; } }
     m_surface->set_paint_callback([this](void* dc) { if (m_impl) m_impl->paint(dc); });
@@ -57,7 +57,7 @@ bool Renderer::bind() noexcept {
     const bool any_gpu = m_requested == RendererBackend::Auto || m_requested == RendererBackend::GPU;
     if (any_gpu || m_requested == RendererBackend::Vulkan) try_backend(handle, [] { return detail::make_gpu_renderer_impl(gpu::Backend::Vulkan); });
     if (!m_impl && (any_gpu || m_requested == RendererBackend::OpenGL)) try_backend(handle, [] { return detail::make_gpu_renderer_impl(gpu::Backend::OpenGL); });
-    if (!m_impl && (m_requested == RendererBackend::Auto || m_requested == RendererBackend::Software)) try_backend(handle, [] { return detail::make_software_renderer_impl(); });
+    if (!m_impl && (m_requested == RendererBackend::Auto || m_requested == RendererBackend::Software)) try_backend(handle, [handle] { return detail::make_software_renderer_impl(handle); });
 #endif
 
     if (!m_impl) return false;

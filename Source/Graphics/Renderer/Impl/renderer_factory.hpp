@@ -10,6 +10,7 @@ namespace detail {
 
 std::unique_ptr<RendererImplBase> make_gpu_renderer_impl(gpu::Backend backend);
 std::unique_ptr<RendererImplBase> make_software_renderer_impl();
+std::unique_ptr<RendererImplBase> make_software_renderer_impl(void* native_handle);
 
 } // namespace detail
 } // namespace graphics

@@ -49,7 +49,9 @@
 #else
     #define FIZMO_VK_INSTANCE_FUNCTIONS_PLATFORM(X)         \
         X(vkCreateXlibSurfaceKHR)                           \
-        X(vkGetPhysicalDeviceXlibPresentationSupportKHR)
+        X(vkGetPhysicalDeviceXlibPresentationSupportKHR)    \
+        X(vkCreateWaylandSurfaceKHR)                        \
+        X(vkGetPhysicalDeviceWaylandPresentationSupportKHR)
 #endif
 
 #define FIZMO_VK_INSTANCE_FUNCTIONS(X)          \
